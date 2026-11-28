@@ -132,7 +132,7 @@
   "dependencies": {
     "async-mutex": "^0.5.0",
     "better-sqlite3": "^13.2.0",
-    "daisyui": "^5.8.1",
+    "daisyui": "^5.8.2",
     "music-metadata": "^12.7.0",
     "suncalc": "^2.1.4",
     "wavesurfer.js": "^8.1.0",
