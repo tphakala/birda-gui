@@ -157,7 +157,7 @@
     "globals": "^17.14.0",
     "husky": "^9.1.7",
     "knip": "^6.47.0",
-    "lint-staged": "^17.6.1",
+    "lint-staged": "^17.6.2",
     "maplibre-gl": "~6.18.0",
     "prettier": "^3.10.1",
     "prettier-plugin-svelte": "^4.2.0",
