@@ -114,7 +114,7 @@
   border-radius: var(--radius-field);
 }
 
-/* Map popups and credits follow the theme. maplibre-gl.css loads after this file (main.ts), so each selector adds .maplibregl-map to outrank it. */
+/* Map popups and credits follow the theme. maplibre-gl.css loads after this file (main.ts), so each selector has more classes than the rule it overrides. */
 .maplibregl-map .maplibregl-popup-content {
   background: var(--color-base-100);
   color: var(--color-base-content);
@@ -124,7 +124,7 @@
   color: inherit;
 }
 
-.maplibregl-map .maplibregl-ctrl-attrib {
+.maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib {
   background: color-mix(in oklab, var(--color-base-100) 80%, transparent);
   color: var(--color-base-content);
   font-size: 0.625rem;
@@ -132,6 +132,11 @@
 
 .maplibregl-map .maplibregl-ctrl-attrib a {
   color: inherit;
+}
+
+/* The button's icon is black. */
+[data-theme='birda-dark'] .maplibregl-ctrl-attrib-button {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .maplibregl-map .maplibregl-popup-close-button:hover {

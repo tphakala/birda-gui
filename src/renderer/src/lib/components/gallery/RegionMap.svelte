@@ -17,6 +17,7 @@
     SymbolLayerSpecification,
   } from 'maplibre-gl';
   import { Maximize, Minus, Plus } from '@lucide/svelte';
+  import { untrack } from 'svelte';
   import AppMap from '../AppMap.svelte';
   import * as m from '$paraglide/messages';
   import { getLocale } from '$paraglide/runtime';
@@ -148,9 +149,13 @@
 
   const FIT = { padding: 40, maxZoom: 4.5 };
 
-  // The first bounds are shown as the map appears; later ones are moved to.
+  // The first bounds are shown as the map appears; later ones are moved to. With reduced motion the
+  // map moves within the call, and its component then reads its own center and zoom. Tracked here,
+  // those would bring the map back to these bounds after every move.
   $effect(() => {
-    if (map && focus) map.fitBounds(focus, FIT);
+    const target = map;
+    const bounds = focus;
+    if (target && bounds) untrack(() => target.fitBounds(bounds, FIT));
   });
 </script>
 
