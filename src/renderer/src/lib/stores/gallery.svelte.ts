@@ -222,6 +222,7 @@ export function reloadModels(): Promise<void> {
   galleryStore.available = [];
   galleryStore.manifests = {};
   galleryStore.manifestErrors = {};
+  galleryStore.installed = [];
   galleryStore.installedKnown = false;
   return startLoad();
 }
