@@ -1,5 +1,5 @@
 import https from 'node:https';
-import type { IncomingMessage, ClientRequest } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -37,12 +37,9 @@ export class CudaDownloadBusyError extends Error {
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
 
-/** Active download request, used for cancellation */
-let activeRequest: ClientRequest | null = null;
 let downloadInProgress = false;
-let downloadCancelled = false;
-// A download can be cancelled until extraction starts.
-let cancellable = false;
+/** Ends the running download's requests. Null when there is none, or it is extracting, which cannot be cancelled. */
+let activeDownload: AbortController | null = null;
 
 function validateVersion(version: string): void {
   if (!VERSION_RE.test(version)) {
@@ -129,8 +126,8 @@ export async function getCudaStatus(): Promise<CudaStatus> {
 
 function httpsGet(
   url: string,
-  options?: { headers?: Record<string, string> },
-): Promise<{ res: IncomingMessage; req: ClientRequest }> {
+  options?: { headers?: Record<string, string>; signal?: AbortSignal | undefined },
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const doRequest = (requestUrl: string, redirectCount: number) => {
       if (redirectCount > 5) {
@@ -143,7 +140,7 @@ function httpsGet(
         return;
       }
 
-      const req = https.get(requestUrl, { timeout: 30_000, headers: options?.headers }, (res) => {
+      const req = https.get(requestUrl, { timeout: 30_000, ...options }, (res) => {
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
           if (!res.headers.location.startsWith('https:')) {
@@ -160,7 +157,7 @@ function httpsGet(
           return;
         }
 
-        resolve({ res, req });
+        resolve(res);
       });
 
       req.on('timeout', () => {
@@ -173,10 +170,10 @@ function httpsGet(
   });
 }
 
-async function fetchManifest(version: string): Promise<BirdaManifest> {
+async function fetchManifest(version: string, signal?: AbortSignal): Promise<BirdaManifest> {
   validateVersion(version);
   const url = `https://github.com/${BIRDA_REPO}/releases/download/v${version}/manifest.json`;
-  const { res } = await httpsGet(url);
+  const res = await httpsGet(url, { signal });
 
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -219,17 +216,13 @@ export async function downloadCudaLibs(
   }
 
   downloadInProgress = true;
-  downloadCancelled = false;
-  cancellable = true;
+  activeDownload = new AbortController();
+  const { signal } = activeDownload;
   let archivePath: string | null = null;
   let extractionStarted = false;
 
   try {
-    const manifest = await fetchManifest(version);
-    // downloadCancelled may be set by cancelDownload() during the await above
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (downloadCancelled) throw new CudaDownloadCancelledError();
-
+    const manifest = await fetchManifest(version, signal);
     const platformKey = getPlatformKey();
     // eslint-disable-next-line security/detect-object-injection
     const assetName = manifest.assets.cuda_libs[platformKey];
@@ -253,15 +246,7 @@ export async function downloadCudaLibs(
 
     // Download the archive
     onProgress(0, 0, 'downloading');
-    const { res, req } = await httpsGet(downloadUrl);
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- may be set during async httpsGet
-    if (downloadCancelled) {
-      res.resume();
-      req.destroy();
-      throw new CudaDownloadCancelledError();
-    }
-    activeRequest = req;
-
+    const res = await httpsGet(downloadUrl, { signal });
     const total = parseInt(res.headers['content-length'] ?? '0', 10);
     let downloaded = 0;
     const progress = new PassThrough();
@@ -272,15 +257,12 @@ export async function downloadCudaLibs(
 
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     const fileStream = fs.createWriteStream(archivePath);
-    await pipeline(res, progress, fileStream);
-    activeRequest = null;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- may be set during the download
-    if (downloadCancelled) throw new CudaDownloadCancelledError();
+    await pipeline(res, progress, fileStream, { signal });
 
     // Extract asynchronously to avoid blocking the main thread. From here on
     // the download cannot be cancelled.
     extractionStarted = true;
-    cancellable = false;
+    activeDownload = null;
     onProgress(0, 0, 'extracting');
     if (assetName.endsWith('.zip')) {
       const psArchive = archivePath.replaceAll("'", "''");
@@ -312,7 +294,6 @@ export async function downloadCudaLibs(
       diskUsageBytes,
     };
   } catch (err) {
-    activeRequest = null;
     if (archivePath) {
       cleanupArchive(archivePath);
     }
@@ -325,37 +306,31 @@ export async function downloadCudaLibs(
         // Best effort cleanup
       }
     }
-    throw downloadError(err, downloadCancelled);
+    throw downloadError(err, signal.aborted);
   } finally {
     downloadInProgress = false;
-    cancellable = false;
+    activeDownload = null;
   }
 }
 
 /**
- * The error a download reports. After a Cancel it is always the cancel: a
- * request destroyed mid-transfer makes the stream fail with its own error
- * (for example "aborted"), not the one passed to destroy().
+ * The error a download reports. After a Cancel it is always the cancel: what
+ * an aborted request fails with depends on how far it got (for example
+ * "aborted" once the transfer has begun).
  */
 export function downloadError(err: unknown, cancelled: boolean): Error {
-  if (cancelled) return err instanceof CudaDownloadCancelledError ? err : new CudaDownloadCancelledError();
+  if (cancelled) return new CudaDownloadCancelledError();
   return err instanceof Error ? err : new Error(String(err));
 }
 
 /**
- * Cancels an in-progress CUDA download.
- * Sets a flag checked between async phases (manifest fetch, HTTP connect,
- * end of transfer) and destroys the active HTTP request if one exists.
+ * Cancels the running CUDA download, also while it waits for a server to answer.
  * Returns false when no download can be cancelled: none is running, or it is
  * already extracting or verifying.
  */
 export function cancelDownload(): boolean {
-  if (!cancellable) return false;
-  downloadCancelled = true;
-  if (activeRequest) {
-    activeRequest.destroy(new CudaDownloadCancelledError());
-    activeRequest = null;
-  }
+  if (!activeDownload) return false;
+  activeDownload.abort();
   return true;
 }
 
@@ -375,7 +350,7 @@ export async function getCudaDownloadSize(version: string): Promise<number> {
 
     // Use GitHub API to get asset size (User-Agent required by GitHub API)
     const apiUrl = `https://api.github.com/repos/${BIRDA_REPO}/releases/tags/v${version}`;
-    const { res } = await httpsGet(apiUrl, {
+    const res = await httpsGet(apiUrl, {
       headers: { 'User-Agent': 'birda-gui', Accept: 'application/vnd.github.v3+json' },
     });
 

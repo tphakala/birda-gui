@@ -13,13 +13,21 @@ export function replacedFamily(model: InstalledModel): { name: string; by: strin
   return model.registry_id === undefined ? undefined : REPLACED_FAMILIES.get(model.registry_id);
 }
 
-/** Lowercase and strip diacritics so "aland" matches "Åland". */
+/**
+ * Lowercase, strip diacritics and write punctuation as it is typed, so "aland"
+ * matches "Åland". Unicode does not split the last three letters into a base
+ * letter and an accent.
+ */
 export function foldText(s: string): string {
   return s
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
     .replaceAll('\u2019', "'")
-    .toLowerCase();
+    .replaceAll('\u2013', '-')
+    .toLowerCase()
+    .replaceAll('ł', 'l')
+    .replaceAll('ø', 'o')
+    .replaceAll('æ', 'ae');
 }
 
 /**
@@ -81,7 +89,52 @@ export function groupVariants(variants: ManifestVariant[]): RegionGroup[] {
   return [...byGroup.values()].sort((a, b) => a.order - b.order);
 }
 
-/** The country a search matched, and whether the region covers it in full. */
+/** A country's names, the one to show first, given birda's English name and its ISO code. */
+export type CountryNamer = (english: string, code: string | undefined) => string[];
+
+/**
+ * Names countries in a UI language. birda's own name is always among the names:
+ * the one to show in English, else the last, and the only one of a country
+ * without a usable code.
+ */
+export function countryNamer(locale: string): CountryNamer {
+  // The app's Portuguese is European; plain pt is Brazilian to Intl.
+  const locales = locale === 'pt' ? ['pt-PT', 'pt'] : [locale];
+  const sources = locales.map((tag) => new Intl.DisplayNames([tag], { type: 'region', fallback: 'none' }));
+  return (english, code) => {
+    const local = sources.flatMap((names) => {
+      try {
+        return (code === undefined ? undefined : names.of(code)) ?? [];
+      } catch {
+        return []; // The code is malformed
+      }
+    });
+    return locale === 'en' ? [english, ...local] : [...local, english];
+  };
+}
+
+export interface Country {
+  /** In the UI language. */
+  name: string;
+  /** All it can be found by, that one included. */
+  names: string[];
+  code: string | undefined;
+}
+
+/** The countries a region covers in full (core) or in part. */
+export const countriesOf = (
+  variant: ManifestVariant,
+  coverage: keyof RegionCountries,
+  namesOf: CountryNamer,
+): Country[] =>
+  (variant.countries?.[coverage] ?? []).map((english, i) => {
+    // birda lists names and codes in the same order.
+    const code = variant.country_codes?.[coverage]?.[i];
+    const names = namesOf(english, code);
+    return { name: names[0], names, code };
+  });
+
+/** The country a search matched, by its name in the UI language, and whether the region covers it in full. */
 export interface CountryHit {
   country: string;
   coverage: keyof RegionCountries;
@@ -103,26 +156,21 @@ function startsWord(text: string | undefined, query: string): boolean {
   return false;
 }
 
-function findCountry(
-  variant: ManifestVariant,
-  matches: (name: string, code: string | undefined) => boolean,
-): CountryHit | undefined {
-  for (const coverage of ['core', 'partial'] as const) {
-    // birda lists names and codes in the same order.
-    const codes = variant.country_codes?.[coverage];
-    const country = variant.countries?.[coverage]?.find((name, i) => matches(name, codes?.[i]));
-    if (country !== undefined) return { country, coverage };
-  }
-  return undefined;
+/** Names in the UI language, for what birda names in English only. */
+export interface LocalNames {
+  country: CountryNamer;
+  /** A continent's name, given birda's slug and English name. */
+  continent: (slug: string | undefined, english: string | undefined) => string | undefined;
 }
 
 /**
  * Regions for a typed country or region, best first, by the rules of birda's
  * `regions_for_country` (`src/registry/region.rs`): a two-letter country code,
  * else an exact country name, else a word start in the region name, a country or
- * the continent. The first rule that finds anything wins.
+ * the continent. The first rule that finds anything wins. Unlike birda, it knows
+ * countries and continents by their names in the UI language too.
  */
-export function searchRegions(variants: ManifestVariant[], query: string): RegionMatch[] {
+export function searchRegions(variants: ManifestVariant[], query: string, names: LocalNames): RegionMatch[] {
   const text = query.trim();
   const folded = foldText(text);
   if (!folded) return [];
@@ -134,22 +182,26 @@ export function searchRegions(variants: ManifestVariant[], query: string): Regio
         return found ? [{ variant, ...found }] : [];
       })
       .sort((a, b) => a.rank - b.rank);
-  const byCountry = (variant: ManifestVariant, matches: Parameters<typeof findCountry>[1]) => {
-    const hit = findCountry(variant, matches);
-    return hit && { rank: hit.coverage === 'core' ? 1 : 2, hit };
+  const byCountry = (variant: ManifestVariant, matches: (country: Country) => boolean) => {
+    for (const coverage of ['core', 'partial'] as const) {
+      const country = countriesOf(variant, coverage, names.country).find(matches)?.name;
+      if (country !== undefined) return { rank: coverage === 'core' ? 1 : 2, hit: { country, coverage } };
+    }
+    return undefined;
   };
 
   if (/^[a-z]{2}$/i.test(text)) {
-    const byCode = ranked((v) => byCountry(v, (_, code) => code?.toLowerCase() === text.toLowerCase()));
+    const byCode = ranked((v) => byCountry(v, ({ code }) => code?.toLowerCase() === text.toLowerCase()));
     if (byCode.length > 0) return byCode;
   }
-  const byName = ranked((v) => byCountry(v, (name) => foldText(name) === folded));
+  const byName = ranked((v) => byCountry(v, (c) => c.names.some((name) => foldText(name) === folded)));
   if (byName.length > 0) return byName;
   return ranked((v) => {
     if (startsWord(v.region_name, folded)) return { rank: 0 };
-    return (
-      byCountry(v, (name) => startsWord(name, folded)) ?? (startsWord(v.group_name, folded) ? { rank: 3 } : undefined)
-    );
+    const found = byCountry(v, (c) => c.names.some((name) => startsWord(name, folded)));
+    if (found) return found;
+    const continents = [names.continent(v.group, v.group_name), v.group_name];
+    return continents.some((name) => startsWord(name, folded)) ? { rank: 3 } : undefined;
   });
 }
 

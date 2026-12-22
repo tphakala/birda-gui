@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  countriesOf,
+  countryNamer,
   familyOf,
   foldText,
   globalVariant,
@@ -62,10 +64,18 @@ describe('replacedFamily', () => {
 });
 
 describe('foldText', () => {
-  it('lowercases, strips diacritics and straightens apostrophes', () => {
+  it('lowercases, strips diacritics, straightens apostrophes and makes an en dash a hyphen', () => {
     expect(foldText('Åland')).toBe('aland');
     expect(foldText('Curaçao')).toBe('curacao');
     expect(foldText('Côte d’Ivoire')).toBe("cote d'ivoire");
+    // A Czech name.
+    expect(foldText('Kongo \u2013 Kinshasa')).toBe('kongo - kinshasa');
+  });
+
+  it('writes letters that have no accent to strip the way people type them without one', () => {
+    expect(foldText('Włochy')).toBe('wlochy');
+    expect(foldText('Færøerne')).toBe('faeroerne');
+    expect(foldText('Østrig')).toBe('ostrig');
   });
 });
 
@@ -128,12 +138,44 @@ describe('groupVariants', () => {
   });
 });
 
+describe('countryNamer', () => {
+  it("shows a country's name in the UI language, or birda's name when the code is missing, unknown or no code", () => {
+    const namesOf = countryNamer('de');
+    expect(namesOf('Finland', 'FI')).toEqual(['Finnland', 'Finland']);
+    for (const code of [undefined, 'QX', '', 'Finland']) expect(namesOf('Finland', code)).toEqual(['Finland']);
+  });
+
+  it('shows the European Portuguese name and knows the Brazilian one', () => {
+    expect(countryNamer('pt')('Czechia', 'CZ')).toEqual(['Chéquia', 'Tchéquia', 'Czechia']);
+  });
+
+  it("shows birda's own name in English and knows the other one", () => {
+    // Not a name birda uses: which countries have two English names depends on the runtime.
+    expect(countryNamer('en')('Suomi', 'FI')).toEqual(['Suomi', 'Finland']);
+  });
+});
+
+describe('countriesOf', () => {
+  it('pairs the names with their codes, also when there are fewer codes or none', () => {
+    const namesOf = countryNamer('fi');
+    const nordic = variant({
+      id: 'a',
+      countries: { core: ['Finland', 'Sweden'], partial: ['Estonia'] },
+      country_codes: { core: ['FI'] },
+    });
+    expect(countriesOf(nordic, 'core', namesOf).map((c) => c.name)).toEqual(['Suomi', 'Sweden']);
+    expect(countriesOf(nordic, 'partial', namesOf).map((c) => c.name)).toEqual(['Estonia']);
+    expect(countriesOf(variant({ id: 'b' }), 'core', namesOf)).toEqual([]);
+  });
+});
+
 describe('searchRegions', () => {
   const regions = [
     variant({
       id: 'a',
       region: 'new-zealand',
       region_name: 'New Zealand',
+      group: 'oceania',
       group_name: 'Oceania',
       countries: { core: ['New Zealand'] },
       country_codes: { core: ['NZ'] },
@@ -142,6 +184,7 @@ describe('searchRegions', () => {
       id: 'b',
       region: 'western-palearctic',
       region_name: 'Western Palearctic',
+      group: 'europe',
       group_name: 'Europe',
       countries: { core: ['Finland', 'Oman', 'Romania'], partial: ['Mali'] },
       country_codes: { core: ['FI', 'OM', 'RO'], partial: ['ML'] },
@@ -150,6 +193,7 @@ describe('searchRegions', () => {
       id: 'c',
       region: 'nordic',
       region_name: 'Nordic',
+      group: 'europe',
       group_name: 'Europe',
       countries: { core: ['Åland Islands', 'Finland'], partial: ['Estonia'] },
       country_codes: { core: ['AX', 'FI'], partial: ['EE'] },
@@ -158,13 +202,20 @@ describe('searchRegions', () => {
       id: 'd',
       region: 'baltics',
       region_name: 'Baltics',
+      group: 'europe',
       group_name: 'Europe',
       countries: { core: ['Estonia'], partial: ['Finland'] },
       country_codes: { core: ['EE'], partial: ['FI'] },
     }),
   ];
-  const search = (query: string) =>
-    searchRegions(regions, query).map(({ variant: v, hit }) =>
+  const names = (locale: string) => ({
+    country: countryNamer(locale),
+    // By slug, as the app does it.
+    continent: (slug: string | undefined, english: string | undefined) =>
+      locale === 'fi' && slug === 'europe' ? 'Eurooppa' : english,
+  });
+  const search = (query: string, locale = 'en') =>
+    searchRegions(regions, query, names(locale)).map(({ variant: v, hit }) =>
       hit ? `${v.region} ${hit.coverage} ${hit.country}` : v.region,
     );
 
@@ -191,7 +242,20 @@ describe('searchRegions', () => {
       variant({ id: 'a', region: 'papua', countries: { core: ['Guinea-Bissau'] } }),
       variant({ id: 'b', region: 'west-africa', countries: { core: ['Guinea'] } }),
     ];
-    expect(searchRegions(exact, 'guinea').map((r) => r.variant.region)).toEqual(['west-africa']);
+    expect(searchRegions(exact, 'guinea', names('en')).map((r) => r.variant.region)).toEqual(['west-africa']);
+  });
+
+  it('prefers an exact name in the UI language too, such as Guinée to Guinée équatoriale', () => {
+    const exact = [
+      variant({
+        id: 'a',
+        region: 'central-africa',
+        countries: { core: ['Equatorial Guinea'] },
+        country_codes: { core: ['GQ'] },
+      }),
+      variant({ id: 'b', region: 'west-africa', countries: { core: ['Guinea'] }, country_codes: { core: ['GN'] } }),
+    ];
+    expect(searchRegions(exact, 'Guinée', names('fr')).map((r) => r.variant.region)).toEqual(['west-africa']);
   });
 
   it('ranks core countries, partial countries, then the continent', () => {
@@ -203,7 +267,28 @@ describe('searchRegions', () => {
       variant({ id: 'a', region: 'sahel', region_name: 'Sahel', countries: { core: ['Mauritania'] } }),
       variant({ id: 'b', region: 'mauritius', region_name: 'Mauritius' }),
     ];
-    expect(searchRegions(named, 'maur').map((r) => r.variant.region)).toEqual(['mauritius', 'sahel']);
+    expect(searchRegions(named, 'maur', names('en')).map((r) => r.variant.region)).toEqual(['mauritius', 'sahel']);
+  });
+
+  it('finds a country by its name in the UI language and by its English one, and names it in the UI language', () => {
+    const finland = ['western-palearctic core Suomi', 'nordic core Suomi', 'baltics partial Suomi'];
+    expect(search('suomi', 'fi')).toEqual(finland);
+    expect(search('Finland', 'fi')).toEqual(finland);
+    expect(search('finl', 'fi')).toEqual(finland);
+    expect(search('ahvenan', 'fi')).toEqual(['nordic core Ahvenanmaa']);
+  });
+
+  it('finds a country by every name it knows and shows the first', () => {
+    const central = [variant({ id: 'a', countries: { core: ['Czechia'] }, country_codes: { core: ['CZ'] } })];
+    for (const query of ['Chéquia', 'Tchéquia', 'tcheq', 'Czechia']) {
+      expect(searchRegions(central, query, names('pt')).map(({ hit }) => hit?.country)).toEqual(['Chéquia']);
+    }
+  });
+
+  it('finds a continent by its name in the UI language and by its English one', () => {
+    const europe = ['western-palearctic', 'nordic', 'baltics'];
+    expect(search('eurooppa', 'fi')).toEqual(europe);
+    expect(search('europe', 'fi')).toEqual(europe);
   });
 
   it('finds nothing for blank or accent-only text', () => {
