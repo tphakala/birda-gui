@@ -17,12 +17,11 @@
   import TimeZoneSelect from '$lib/components/TimeZoneSelect.svelte';
   import { appState } from '$lib/stores/app.svelte';
   import { analysisState, dismissAnalysis } from '$lib/stores/analysis.svelte';
+  import { galleryStore, loadModels, modelName, modelTitle } from '$lib/stores/gallery.svelte';
   import { lockedTitle } from '$lib/utils/runLock';
   import {
     openFileDialog,
     openFolderDialog,
-    listModels,
-    listAvailableModels,
     readCoordinates,
     getLocations,
     scanSource,
@@ -32,7 +31,7 @@
   import { baseName, parseLocalDate, parseRecordingStart } from '$lib/utils/format';
   import { parseRecordingName } from '$shared/recording-name';
   import { isValidTimeZone, systemTimeZone } from '$shared/time-zone';
-  import type { AvailableModel, InstalledModel, Location, SourceScanResult } from '$shared/types';
+  import type { Location, SourceScanResult } from '$shared/types';
   import { onMount, tick, untrack } from 'svelte';
   import * as m from '$paraglide/messages';
 
@@ -51,10 +50,6 @@
     }) => void;
     onstop: () => void;
   } = $props();
-
-  let installedModels = $state<InstalledModel[]>([]);
-  let availableModels = $state<AvailableModel[]>([]);
-  const modelNames = $derived(new Map(availableModels.map((m) => [m.id, m.name])));
 
   // --- Analysis configuration state ---
   let latitude = $state(0);
@@ -278,19 +273,15 @@
   }
 
   onMount(async () => {
+    // Does nothing once the models are known.
+    loadModels().catch(() => {
+      // birda is missing or failed; the next visit tries again
+    });
     try {
       const saved = (await getSettings()).filename_timezone;
       if (saved && isValidTimeZone(saved)) filenameTimezone = saved;
     } catch {
       // Keep the system zone
-    }
-    try {
-      [installedModels, availableModels] = await Promise.all([listModels(), listAvailableModels()]);
-      if (installedModels.length > 0 && !installedModels.some((mod) => mod.id === appState.selectedModel)) {
-        appState.selectedModel = installedModels[0].id;
-      }
-    } catch {
-      // Fall back to hardcoded default
     }
     try {
       previousLocations = await getLocations();
@@ -388,13 +379,13 @@
         <label class="block">
           <span class="text-base-content/70 text-xs font-medium">{m.analysis_model()}</span>
           <select bind:value={appState.selectedModel} class="select select-bordered select-sm mt-1 w-full">
-            {#each installedModels as model (model.id)}
-              <option value={model.id}>{modelNames.get(model.id) ?? model.id}</option>
-            {:else}
-              <option value={appState.selectedModel}>
-                {modelNames.get(appState.selectedModel) ?? appState.selectedModel}
-              </option>
+            {#each galleryStore.installed as model (model.id)}
+              <option value={model.id}>{modelTitle(model)}</option>
             {/each}
+            <!-- Before the models are known, and while an analysis runs with one that was removed. -->
+            {#if !galleryStore.installed.some((model) => model.id === appState.selectedModel)}
+              <option value={appState.selectedModel}>{modelName(appState.selectedModel)}</option>
+            {/if}
           </select>
         </label>
 

@@ -47,6 +47,7 @@
   import ModelGallery from '$lib/components/gallery/ModelGallery.svelte';
   import { appState, catalogChanged, refreshBirdaStatus } from '$lib/stores/app.svelte';
   import { dismissAnalysis } from '$lib/stores/analysis.svelte';
+  import { reloadModels } from '$lib/stores/gallery.svelte';
   import type {
     AppSettings,
     CudaStatus,
@@ -358,6 +359,9 @@
 
       // The settings are saved by now, so a birda that cannot list its config or languages is not a failed save
       if (previous?.birda_path !== settings.birda_path) {
+        reloadModels().catch((e: unknown) => {
+          console.error('Failed to load the models:', e);
+        });
         const detailsError = await loadBirdaDetails();
         if (detailsError) console.error('Failed to load birda details:', detailsError);
       } else await refreshBirdaStatus();

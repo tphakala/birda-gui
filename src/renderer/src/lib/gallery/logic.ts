@@ -8,6 +8,22 @@ const REPLACED_FAMILIES = new Map([['birdnet-v30', { name: 'BirdNET V3.0 preview
 /** The registry id a model was installed from. birda releases that did not record it (1.8.1) named the model after it. */
 export const familyOf = (model: InstalledModel): string => model.registry_id ?? model.id;
 
+/**
+ * The family and region in a model id, for a model that is no longer installed.
+ * birda calls a regional model `<family>-<region>`; an id whose region is in none
+ * of the manifests is taken for a family's.
+ */
+export function splitModelId(
+  id: string,
+  manifests: (ModelManifest | undefined)[],
+): { family: string; region?: string } {
+  for (const manifest of manifests) {
+    const region = manifest?.variants.find((v) => v.region && id === `${manifest.id}-${v.region}`)?.region;
+    if (manifest && region) return { family: manifest.id, region };
+  }
+  return { family: id };
+}
+
 /** The withdrawn family a model came from, if it did: its name and the family that replaces it. */
 export function replacedFamily(model: InstalledModel): { name: string; by: string } | undefined {
   return model.registry_id === undefined ? undefined : REPLACED_FAMILIES.get(model.registry_id);

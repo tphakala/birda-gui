@@ -3,9 +3,8 @@ import { failureText } from '$shared/birda-error';
 import { agreementKeys, type ModelTerms } from '$shared/model-terms';
 import type { AvailableModel, GeoPoint, InstalledModel, ManifestVariant, ModelManifest } from '$shared/types';
 import * as m from '$paraglide/messages';
-import { familyOf, regionalVariants, replacedFamily, variantFor } from '$lib/gallery/logic';
+import { familyOf, regionalVariants, replacedFamily, splitModelId, variantFor } from '$lib/gallery/logic';
 import { termsKeys } from '$lib/gallery/terms';
-import { appState } from '$lib/stores/app.svelte';
 import { cancelModelInstall, startModelInstall } from '$lib/stores/modelInstall.svelte';
 import { formatFileSize, formatNumber } from '$lib/utils/format';
 import { getBirdaConfig, getLocations, getModelManifest, listAvailableModels, listModels } from '$lib/utils/ipc';
@@ -42,7 +41,13 @@ class GalleryStore {
   manifestErrors = $state.raw<Partial<Record<string, string>>>({});
   /** Registry id of the family shown in Browse; empty until the families are known. */
   family = $state('');
+  /** The installed models, for the whole app. See setInstalled. */
   installed = $state.raw<InstalledModel[]>([]);
+  /**
+   * Whether that list is up to date. It is not before birda's first answer, after
+   * a question birda did not answer, and from the end of an install to the next list.
+   */
+  installedKnown = $state(false);
   /** What the user accepted, see termsKeys. */
   readonly acceptedTerms = new SvelteSet(readAcceptedTerms());
   /** Places to choose from, best guess first. */
@@ -68,6 +73,18 @@ export function titleOf(family: string, region: string | undefined, name = famil
 export function modelTitle(model: InstalledModel): string {
   const replaced = replacedFamily(model);
   return replaced ? titleOf(replaced.by, model.region, replaced.name) : titleOf(familyOf(model), model.region);
+}
+
+/**
+ * The title of the model with this id. One that is not installed keeps its title
+ * while its family's manifest is known; without that it is the family's name, or
+ * the id.
+ */
+export function modelName(id: string): string {
+  const model = galleryStore.installed.find((installed) => installed.id === id);
+  if (model) return modelTitle(model);
+  const { family, region } = splitModelId(id, Object.values(galleryStore.manifests));
+  return titleOf(family, region);
 }
 
 /** What is known of a model's species count and download size, as text. */
@@ -116,10 +133,29 @@ export function stopInstalls(): void {
   void cancelModelInstall();
 }
 
-/** Reloads the installed models and keeps the app-wide selected model in step with birda's default. */
+const installedRequest = latestRequest();
+
+/** Takes over a list of the installed models. An answer birda still owes to an earlier question is older, so it is dropped. */
+export function setInstalled(models: InstalledModel[]): void {
+  installedRequest();
+  galleryStore.installed = models;
+  galleryStore.installedKnown = true;
+}
+
+/**
+ * Asks birda again, which also finds models that were changed with the CLI.
+ * Rejects when birda cannot list them, unless a newer list or question has come meanwhile.
+ */
 export async function refreshInstalled(): Promise<void> {
-  galleryStore.installed = await listModels();
-  appState.selectedModel = galleryStore.installed.find((model) => model.is_default)?.id ?? '';
+  const isLatest = installedRequest();
+  try {
+    const models = await listModels();
+    if (isLatest()) setInstalled(models);
+  } catch (e) {
+    if (!isLatest()) return;
+    galleryStore.installedKnown = false;
+    throw e;
+  }
 }
 
 /** Reads one family's manifest, or notes why birda could not. Drops the result when it is no longer wanted. */
@@ -139,7 +175,57 @@ export async function loadManifest(family: string, wanted = () => true): Promise
   galleryStore.manifestErrors = { ...galleryStore.manifestErrors, [family]: error };
 }
 
+const modelsRequest = latestRequest();
+let modelsLoad: Promise<void> | null = null;
+
+/**
+ * Loads what the app needs to list and name the installed models, as far as it
+ * is still missing: the models, the families, and the manifests that name their
+ * regions. Rejects when birda cannot list models.
+ */
+export const loadModels = (): Promise<void> => modelsLoad ?? startLoad();
+
+/** Starts that load in place of one that still runs, which then neither changes anything nor rejects. */
+function startLoad(): Promise<void> {
+  const isLatest = modelsRequest();
+  modelsLoad = loadMissing(isLatest).finally(() => {
+    if (isLatest()) modelsLoad = null;
+  });
+  return modelsLoad;
+}
+
+async function loadMissing(isLatest: () => boolean): Promise<void> {
+  const families = async () => {
+    if (galleryStore.available.length > 0) return;
+    const available = await listAvailableModels();
+    if (isLatest()) galleryStore.available = available;
+  };
+  try {
+    await Promise.all([families(), galleryStore.installedKnown ? undefined : refreshInstalled()]);
+  } catch (e) {
+    if (isLatest()) throw e;
+  }
+  if (!isLatest()) return;
+  // birda releases without manifests report no variant either. A manifest that could not be read is not asked for again here.
+  const wanted = new Set(galleryStore.installed.filter((model) => model.variant !== undefined).map(familyOf));
+  await Promise.all(
+    [...wanted].filter((id) => !(id in galleryStore.manifests)).map((id) => loadManifest(id, isLatest)),
+  );
+}
+
 const loadRequest = latestRequest();
+
+/** Loads all of it again, for a birda at another path. What the one before still answers is dropped. */
+export function reloadModels(): Promise<void> {
+  loadRequest();
+  galleryStore.loading = false;
+  galleryStore.available = [];
+  galleryStore.manifests = {};
+  galleryStore.manifestErrors = {};
+  galleryStore.installed = [];
+  galleryStore.installedKnown = false;
+  return startLoad();
+}
 
 /**
  * Loads the installed models, the families and their manifests, each of which
