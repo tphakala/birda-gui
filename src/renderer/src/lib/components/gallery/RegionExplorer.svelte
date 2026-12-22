@@ -47,18 +47,26 @@
   let focus = $state.raw<Bounds | null>(null);
   let list = $state<HTMLElement>();
 
-  /** Regions birda lists for the place, best first; null until it has answered. */
-  let matches = $state.raw<string[] | null>(null);
+  /** birda's last answer: the regions it lists for a place in a family, best first. */
+  let answer = $state.raw<{ family: string; place: Place; regions: string[] } | null>(null);
   let lookupError = $state('');
+  // That answer when it is for the place and family shown now. While birda looks up another one, its last answer
+  // stays on screen, but without a best match.
+  const current = $derived.by(() => {
+    const { place } = galleryStore;
+    return answer && place && answer.family === family && samePlace(answer.place, place) ? answer : null;
+  });
   const placeVariants = $derived.by((): ManifestVariant[] => {
-    if (!matches) return [];
-    const covering = matches.flatMap((slug) => regions.find((v) => v.region === slug) ?? []);
+    if (!answer) return [];
+    const covering = answer.regions.flatMap((slug) => regions.find((v) => v.region === slug) ?? []);
     return covering.length > 0 ? covering : worldwide ? [worldwide] : [];
   });
 
   const lookupRequest = latestRequest();
-  // Set by a click on the map, which already shows the place.
-  let pickedOnMap = false;
+  // The user has opened a row or a continent, or searches. What is on screen then stays when birda answers.
+  let browsing = false;
+  // The user has moved the map, or picked the place on it. The map then stays where it is when birda answers.
+  let mapSet = false;
 
   $effect(() => {
     const { place } = galleryStore;
@@ -70,31 +78,40 @@
 
   async function findModels(place: Place | null): Promise<void> {
     const isLatest = lookupRequest();
-    const moveMap = !pickedOnMap;
-    pickedOnMap = false;
+    const askedFamily = family;
+    // After a refresh birda only answers the same question again.
+    const isNew = !current;
     lookupError = '';
     if (!place) {
-      matches = null;
+      answer = null;
       return;
     }
     // birda needs region boxes to answer; without them the global model is all there is to suggest.
     let found: string[] = [];
     if (mapped.length > 0) {
       try {
-        found = await lookUpRegions(family, place.lat, place.lon);
+        found = await lookUpRegions(askedFamily, place.lat, place.lon);
       } catch (e) {
         if (isLatest()) {
-          matches = null;
+          answer = null;
+          // The place's rows are gone, and with them the one that was open.
+          if (open?.section === 'place') open = null;
           lookupError = failureText(e);
         }
         return;
       }
     }
     if (!isLatest()) return;
-    matches = found;
-    open = { section: 'place', region: found.at(0) };
+    answer = { family: askedFamily, place, regions: found };
+    if (isNew && !browsing) showBest(place, found.at(0));
+  }
+
+  /** Opens the best model for the place, and moves the map to it unless the user has set the map. */
+  function showBest(place: Place, best: string | undefined): void {
+    clearTimeout(pause);
+    open = { section: 'place', region: best };
     list?.scrollTo({ top: 0 });
-    if (moveMap && !showRegion(found.at(0))) {
+    if (!mapSet && !showRegion(best)) {
       focus = [place.lon - 15, Math.max(place.lat - 10, -80), place.lon + 15, Math.min(place.lat + 10, 80)];
     }
   }
@@ -111,15 +128,24 @@
   /** Opens the best result while typing, or the place's best match again once the search is cleared. */
   function search(text: string): void {
     query = text;
-    clearTimeout(pause);
+    setBrowsing(text.trim() !== '');
+    mapSet = false;
     if (typedPoint) return;
-    const best = results ? results.at(0)?.variant.region : matches?.at(0);
-    open = results ? { section: 'search', region: best } : matches && { section: 'place', region: best };
+    // Without a current answer nothing opens here: the one birda still owes does that when it comes.
+    const best = results ? results.at(0)?.variant.region : current?.regions.at(0);
+    open = results ? { section: 'search', region: best } : current && { section: 'place', region: best };
     // Moving the map at every key would make it jump around.
     pause = setTimeout(() => showRegion(best), 400);
   }
 
+  /** For everything the user chooses here: it also replaces the map move a search has left pending. */
+  function setBrowsing(value: boolean): void {
+    browsing = value;
+    clearTimeout(pause);
+  }
+
   function toggle(section: string, variant: ManifestVariant): void {
+    setBrowsing(true);
     if (open?.section === section && open.region === variant.region) {
       open = null;
       return;
@@ -129,19 +155,28 @@
   }
 
   function showContinent(group: RegionGroup): void {
+    setBrowsing(true);
     const boxes = group.items.flatMap((v) => v.bboxes ?? []);
     if (boxes.length > 0) focus = regionBounds(boxes);
   }
 
-  function setPlace(place: Place): void {
+  function setPlace(place: Place, onMap = false): void {
     query = '';
-    // A copy, so choosing the current place again still finds its models.
+    setBrowsing(false);
+    mapSet = onMap;
+    // A copy, so choosing the current place again asks birda again, such as after a failed lookup.
     galleryStore.place = { ...place };
+    // The current place can have an answer already.
+    if (current) showBest(place, current.regions.at(0));
   }
 
   function pickOnMap(point: GeoPoint): void {
-    pickedOnMap = true;
-    setPlace(point);
+    setPlace(point, true);
+  }
+
+  function keepMap(): void {
+    mapSet = true;
+    clearTimeout(pause);
   }
 
   function useTypedPoint(): void {
@@ -278,12 +313,12 @@
           </div>
           {#if lookupError}
             <p class="note text-error" role="alert">{m.gallery_place_failed({ error: lookupError })}</p>
-          {:else if matches?.length === 0}
+          {:else if current?.regions.length === 0}
             <p class="note">{m.gallery_place_uncovered()}</p>
           {/if}
-          <ul>
+          <ul class:stale={answer && !current}>
             {#each placeVariants as variant, i (variant.region ?? '')}
-              {@render row('place', variant, { best: i === 0 })}
+              {@render row('place', variant, { best: i === 0 && current !== null })}
             {/each}
           </ul>
         </section>
@@ -326,6 +361,7 @@
       place={galleryStore.place}
       {focus}
       onpick={pickOnMap}
+      onmove={keepMap}
     />
   {/if}
 </div>
@@ -375,6 +411,12 @@
   .place select {
     flex: 1;
     min-width: 0;
+  }
+
+  /* Delayed, since birda usually answers before anyone would notice. */
+  .stale {
+    opacity: 0.5;
+    transition: opacity 0.2s 0.3s;
   }
 
   .note {

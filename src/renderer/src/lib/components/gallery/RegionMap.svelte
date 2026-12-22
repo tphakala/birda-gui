@@ -42,6 +42,7 @@
     place,
     focus,
     onpick,
+    onmove,
   }: {
     /** One variant per region, with boxes. */
     regions: (ManifestVariant & RegionShape)[];
@@ -55,6 +56,8 @@
     focus: Bounds | null;
     /** Called with the clicked point. */
     onpick: (point: GeoPoint) => void;
+    /** The user moved the map, by hand or with its buttons. */
+    onmove: () => void;
   } = $props();
 
   /** The whole world as far as any region reaches. */
@@ -169,8 +172,18 @@
   {/if}
 {/snippet}
 
-{#snippet control(label: string, Icon: typeof Plus, onclick: () => void)}
-  <button class="btn btn-sm btn-square join-item" aria-label={label} title={label} {onclick}><Icon size={16} /></button>
+{#snippet control(label: string, Icon: typeof Plus, move: () => void)}
+  <button
+    class="btn btn-sm btn-square join-item"
+    aria-label={label}
+    title={label}
+    onclick={() => {
+      onmove();
+      move();
+    }}
+  >
+    <Icon size={16} />
+  </button>
 {/snippet}
 
 <div class="relative h-full w-full overflow-hidden">
@@ -190,6 +203,10 @@
     onload={(e: MapLibreEvent) => {
       if (focus) e.target.fitBounds(focus, { ...FIT, animate: false });
       map = e.target;
+    }}
+    onmovestart={(e: MapLibreEvent) => {
+      // Only a move the user makes on the map has the event that began it.
+      if (e.originalEvent) onmove();
     }}
     onclick={(e: MapMouseEvent) => {
       const at = e.lngLat.wrap();

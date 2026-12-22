@@ -129,6 +129,8 @@
   function reload(): void {
     error = null;
     void load();
+    // A copy, so birda is asked about the place again too.
+    if (galleryStore.place) galleryStore.place = { ...galleryStore.place };
   }
 
   async function makeDefault(model: InstalledModel): Promise<void> {
