@@ -194,8 +194,16 @@ describe('searchRegions', () => {
     expect(searchRegions(exact, 'guinea').map((r) => r.variant.region)).toEqual(['west-africa']);
   });
 
-  it('ranks region names, core countries, partial countries, then the continent', () => {
+  it('ranks core countries, partial countries, then the continent', () => {
     expect(search('e')).toEqual(['baltics core Estonia', 'nordic partial Estonia', 'western-palearctic']);
+  });
+
+  it('ranks a region of that name before any country', () => {
+    const named = [
+      variant({ id: 'a', region: 'sahel', region_name: 'Sahel', countries: { core: ['Mauritania'] } }),
+      variant({ id: 'b', region: 'mauritius', region_name: 'Mauritius' }),
+    ];
+    expect(searchRegions(named, 'maur').map((r) => r.variant.region)).toEqual(['mauritius', 'sahel']);
   });
 
   it('finds nothing for blank or accent-only text', () => {
@@ -234,6 +242,10 @@ describe('hasUpdate', () => {
     expect(hasUpdate(installed({ ...current, region: 'nordic', installed_build: 1 }), published)).toBe(true);
     expect(hasUpdate(installed({ ...current, region: 'nordic', installed_build: 2 }), published)).toBe(false);
     expect(hasUpdate(installed({ ...current, installed_build: 1 }), published)).toBe(false);
+  });
+
+  it('offers no older build', () => {
+    expect(hasUpdate(installed({ id: 'm', region: 'nordic', installed_build: 3 }), published)).toBe(false);
   });
 
   it('uses the manifest build for a variant that states none', () => {

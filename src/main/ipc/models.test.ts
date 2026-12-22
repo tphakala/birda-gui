@@ -4,6 +4,7 @@ import type { ModelInstallFinished } from '$shared/types';
 
 const h = vi.hoisted(() => ({
   settle: null as null | { resolve: (v: unknown) => void; reject: (e: unknown) => void },
+  manifest: { id: 'birdnet', variants: [{ id: 'fp32', region: 'nordic' }] },
 }));
 
 vi.mock('electron', async () => (await import('../test-support/ipc-harness')).electronMock);
@@ -17,13 +18,24 @@ vi.mock('../birda/models', async (importOriginal) => ({
         h.settle = { resolve, reject };
       }),
   ),
+  getDocument: vi.fn(() => Promise.resolve('Be kind.')),
+  getManifest: vi.fn(() => Promise.resolve(h.manifest)),
+  lookUpRegions: vi.fn(() => Promise.resolve(['nordic'])),
 }));
 vi.mock('../birda/coverageCache', () => ({ registerCoverageImages: vi.fn() }));
 vi.mock('../birda/config', () => ({ setDefaultModel: vi.fn() }));
 
 const { registerModelHandlers } = await import('./models');
-const { ModelInstallBusyError, ModelInstallCancelledError, ModelInstallFailedError, installModel } =
-  await import('../birda/models');
+const {
+  ModelInstallBusyError,
+  ModelInstallCancelledError,
+  ModelInstallFailedError,
+  getDocument,
+  getManifest,
+  installModel,
+  lookUpRegions,
+} = await import('../birda/models');
+const { registerCoverageImages } = await import('../birda/coverageCache');
 registerModelHandlers();
 
 const install = () => invoke('birda:models-install', { id: 'birdnet', region: 'fi' }) as Promise<unknown>;
@@ -40,6 +52,15 @@ describe('birda:models-install', () => {
       'Invalid model install options',
     );
   });
+
+  it.each([{ id: '--help' }, { id: 'birdnet', region: '--yes' }, { id: 'birdnet', variant: '-m' }])(
+    'rejects %j, which birda would read as a flag',
+    async (options) => {
+      vi.mocked(installModel).mockClear();
+      await expect(invoke('birda:models-install', options)).rejects.toThrow('Invalid model install options');
+      expect(installModel).not.toHaveBeenCalled();
+    },
+  );
 
   it('sends progress and the installed outcome', async () => {
     const run = install();
@@ -98,7 +119,42 @@ describe('birda:models-install agreement', () => {
   });
 });
 
+describe('birda:models-manifest', () => {
+  it('returns the manifest and notes where its coverage images are', async () => {
+    await expect(invoke('birda:models-manifest', 'birdnet')).resolves.toBe(h.manifest);
+    expect(getManifest).toHaveBeenCalledWith('birdnet');
+    expect(registerCoverageImages).toHaveBeenCalledWith('birdnet', h.manifest.variants);
+  });
+
+  it('rejects an id birda would read as a flag', async () => {
+    vi.mocked(getManifest).mockClear();
+    await expect(invoke('birda:models-manifest', '--help')).rejects.toThrow('Invalid model id');
+    expect(getManifest).not.toHaveBeenCalled();
+  });
+});
+
+describe('birda:models-document', () => {
+  it('passes the model and the checksum on and returns the text', async () => {
+    await expect(invoke('birda:models-document', 'birdnet', 'abc')).resolves.toBe('Be kind.');
+    expect(getDocument).toHaveBeenCalledWith('birdnet', 'abc');
+  });
+
+  it.each([
+    ['--help', 'abc'],
+    ['birdnet', undefined],
+  ])('rejects %s %s before running birda', async (id, sha256) => {
+    vi.mocked(getDocument).mockClear();
+    await expect(invoke('birda:models-document', id, sha256)).rejects.toThrow('Invalid');
+    expect(getDocument).not.toHaveBeenCalled();
+  });
+});
+
 describe('birda:models-region-lookup', () => {
+  it('passes latitude and longitude on in that order', async () => {
+    await expect(invoke('birda:models-region-lookup', 'birdnet', 60.2, 124.9)).resolves.toEqual(['nordic']);
+    expect(lookUpRegions).toHaveBeenCalledWith('birdnet', 60.2, 124.9);
+  });
+
   it.each([
     ['--help', 0, 0],
     ['birdnet', '1', 0],

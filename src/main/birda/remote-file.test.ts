@@ -109,6 +109,16 @@ describe('fetchRemoteFile', () => {
     expect(slow.request.aborted).toBe(true);
   });
 
+  it('rejects when the connection breaks off during the download', async () => {
+    const { file, request } = start();
+    const response = Object.assign(new EventEmitter(), { statusCode: 200 });
+    request.emit('response', response);
+    response.emit('data', Buffer.from('abc'));
+    response.emit('error', new Error('net::ERR_CONNECTION_CLOSED'));
+    await expect(file).rejects.toThrow('ERR_CONNECTION_CLOSED');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('refuses an address that is not https without sending anything', async () => {
     await expect(fetchRemoteFile('http://huggingface.co/x', { maxBytes: 1, timeoutMs: 1 })).rejects.toThrow(
       'Not an https address',

@@ -18,11 +18,29 @@ const manifest = (id: string, sha256: string): ModelManifest => ({
   documents: [
     { kind: 'license', requires_agreement: false, url: 'https://x/LICENSE', sha256: 'license' },
     { kind: 'acceptable_use', requires_agreement: true, url: 'https://x/AUP', sha256 },
+    { kind: 'terms', requires_agreement: true, url: 'https://x/TERMS', revision: 'r1' },
   ],
 });
 
+// Stored by the app, so a changed form asks everyone again for what they accepted.
+describe('termsKeys', () => {
+  it('names the license and each required document of a family', () => {
+    expect(termsKeys(manifest('birdnet', 'v1'))).toEqual([
+      'birdnet:Apache-2.0',
+      'birdnet:doc:v1',
+      'birdnet:doc:https://x/TERMS@r1',
+    ]);
+  });
+});
+
 describe('termsPending', () => {
-  const accepted = new Set(termsKeys(manifest('birdnet', 'v1')));
+  const accepted = new Set(['birdnet:Apache-2.0', 'birdnet:doc:v1', 'birdnet:doc:https://x/TERMS@r1']);
+
+  it('asks for the license of a family without documents', () => {
+    const { documents: _none, ...perch } = manifest('perch', '');
+    expect(termsPending(perch, new Set())).toBe(true);
+    expect(termsPending(perch, new Set(['perch:Apache-2.0']))).toBe(false);
+  });
 
   it('asks once for the same terms', () => {
     expect(termsPending(manifest('birdnet', 'v1'), new Set())).toBe(true);
@@ -32,6 +50,11 @@ describe('termsPending', () => {
   it('asks again for a new revision of a required document, and for another family', () => {
     expect(termsPending(manifest('birdnet', 'v2'), accepted)).toBe(true);
     expect(termsPending(manifest('perch', 'v1'), accepted)).toBe(true);
+  });
+
+  it('asks while one of several required documents is not accepted', () => {
+    const partly = new Set([...accepted].slice(0, -1));
+    expect(termsPending(manifest('birdnet', 'v1'), partly)).toBe(true);
   });
 
   it('still asks for the policy when only the license was accepted, as older versions of the app stored', () => {

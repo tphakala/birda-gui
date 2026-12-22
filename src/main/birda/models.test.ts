@@ -134,6 +134,18 @@ describe('installModel with documents to agree to', () => {
     ]);
   });
 
+  it.each([
+    [['current'], false],
+    [['https://x/TERMS@r1'], false],
+    [['current', 'https://x/TERMS@r1'], true],
+  ])('with two required documents, agreement to %j passes --yes: %s', async (agreed, passed) => {
+    const withoutChecksum = { kind: 'terms', requires_agreement: true, url: 'https://x/TERMS', revision: 'r1' };
+    birdaPrints.mockReturnValue({
+      manifest: { id: 'birdnet', variants: [], documents: [...documents, withoutChecksum] },
+    });
+    expect((await argsWith(agreed)).includes('--yes')).toBe(passed);
+  });
+
   it('leaves --yes out when the document changed since the user agreed, so birda refuses', async () => {
     expect(await argsWith(['previous'])).not.toContain('--yes');
   });
