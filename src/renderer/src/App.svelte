@@ -14,7 +14,7 @@
   import MapPage from './pages/MapPage.svelte';
   import SpeciesPage from './pages/SpeciesPage.svelte';
   import SettingsPage from './pages/SettingsPage.svelte';
-  import { appState, catalogChanged, refreshCatalogStats } from '$lib/stores/app.svelte';
+  import { appState, catalogChanged, isDark, refreshCatalogStats } from '$lib/stores/app.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { followModelInstalls } from '$lib/stores/modelInstall.svelte';
   import {
@@ -248,8 +248,6 @@
     }
   }
 
-  let systemPrefersDark = $state(false);
-
   onMount(() => {
     // Restore active tab after locale change reload
     const savedTab = sessionStorage.getItem('activeTabBeforeReload');
@@ -258,15 +256,6 @@
       appState.activeTab = savedTab;
       sessionStorage.removeItem('activeTabBeforeReload');
     }
-
-    // Initial theme setup
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    systemPrefersDark = mediaQuery.matches;
-
-    const handler = (e: MediaQueryListEvent) => {
-      systemPrefersDark = e.matches;
-    };
-    mediaQuery.addEventListener('change', handler);
 
     // Async init (no cleanup needed from these)
     void (async () => {
@@ -331,17 +320,13 @@
       });
 
     return () => {
-      mediaQuery.removeEventListener('change', handler);
       for (const unsubscribe of unsubscribes) unsubscribe();
     };
   });
 
   $effect(() => {
-    // Determine effective theme and apply daisyUI data-theme attribute
-    const isDark = appState.theme === 'dark' || (appState.theme === 'system' && systemPrefersDark);
-    document.documentElement.setAttribute('data-theme', isDark ? 'birda-dark' : 'birda-light');
-    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
-    appState.isDark = isDark;
+    document.documentElement.setAttribute('data-theme', isDark() ? 'birda-dark' : 'birda-light');
+    document.documentElement.style.colorScheme = isDark() ? 'dark' : 'light';
   });
 </script>
 

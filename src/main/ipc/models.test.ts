@@ -11,7 +11,7 @@ vi.mock('electron', async () => (await import('../test-support/ipc-harness')).el
 vi.mock('../birda/models', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../birda/models')>()),
   installModel: vi.fn(
-    (_opts: unknown, onProgress?: (p: unknown) => void) =>
+    (_opts: unknown, _agreed: unknown, onProgress?: (p: unknown) => void) =>
       new Promise((resolve, reject) => {
         onProgress?.({ line: '42%' });
         h.settle = { resolve, reject };
@@ -75,16 +75,16 @@ describe('birda:models-install', () => {
 
 describe('birda:models-install agreement', () => {
   it('passes the agreed documents on without echoing them', async () => {
-    const run = invoke('birda:models-install', { id: 'birdnet', agreedDocuments: ['abc'] }) as Promise<unknown>;
+    const run = invoke('birda:models-install', { id: 'birdnet' }, ['abc']) as Promise<unknown>;
     h.settle?.resolve({ id: 'birdnet' });
     await run;
-    expect(vi.mocked(installModel).mock.calls.at(-1)?.[0]).toMatchObject({ id: 'birdnet', agreedDocuments: ['abc'] });
+    expect(vi.mocked(installModel).mock.calls.at(-1)?.[1]).toEqual(['abc']);
     expect(finishedEvents()[0].request).toEqual({ id: 'birdnet', region: undefined, variant: undefined });
   });
 
   it.each(['abc', [1], {}])('rejects agreed documents that are not a list of strings: %j', async (agreedDocuments) => {
     await expect(
-      Promise.resolve().then(() => invoke('birda:models-install', { id: 'birdnet', agreedDocuments })),
+      Promise.resolve().then(() => invoke('birda:models-install', { id: 'birdnet' }, agreedDocuments)),
     ).rejects.toThrow('Invalid model install options');
   });
 

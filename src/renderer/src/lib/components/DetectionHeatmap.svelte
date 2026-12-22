@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Grid3x3, Sun } from '@lucide/svelte';
-  import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { HourlyDetectionCell } from '$shared/types';
   import type { ClockDay } from '$shared/time-zone';
   import { computeHourlySunPhases, type SunPhase, type SunPhaseGradient } from '$lib/utils/sun';
+  import { isDark } from '$lib/stores/app.svelte';
   import * as m from '$paraglide/messages';
 
   const {
@@ -27,28 +27,7 @@
 
   const hours = Array.from({ length: 24 }, (_, i) => i);
 
-  // --- Theme detection ---
-  let isDark = $state(false);
-
-  function updateDarkMode() {
-    const cs = getComputedStyle(document.documentElement).colorScheme;
-    isDark = cs.includes('dark');
-  }
-
-  onMount(() => {
-    updateDarkMode();
-    const observer = new MutationObserver(updateDarkMode);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'style'],
-    });
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener('change', updateDarkMode);
-    return () => {
-      observer.disconnect();
-      mq.removeEventListener('change', updateDarkMode);
-    };
-  });
+  const dark = $derived(isDark());
 
   // --- Color palettes (matching BirdNET-Go heatmap colors) ---
   type RGB = [number, number, number];
@@ -79,7 +58,7 @@
     [147, 197, 253], // 8: (#93c5fd)
   ];
 
-  const stops = $derived(isDark ? darkStops : lightStops);
+  const stops = $derived(dark ? darkStops : lightStops);
 
   // --- Derived data ---
   const speciesList = $derived.by(() => {
@@ -109,7 +88,7 @@
   function textColor(count: number): string {
     if (count === 0) return 'transparent';
     const ratio = count / maxCount;
-    if (isDark) {
+    if (dark) {
       // Dark theme: scale goes dark→bright, so high intensity needs dark text
       return ratio > 0.5 ? '#000000' : '#ffffff';
     }
@@ -152,7 +131,7 @@
     return computeHourlySunPhases(sunDay, latitude, longitude);
   });
 
-  const sunColors = $derived(isDark ? sunPhaseColorsDark : sunPhaseColorsLight);
+  const sunColors = $derived(dark ? sunPhaseColorsDark : sunPhaseColorsLight);
 
   // BirdNET-Go sunrise gradient: orange → amber
   const sunriseGradientLight = ['#f97316', '#fcd34d']; // orange-500 → amber-300
@@ -180,11 +159,11 @@
     const isSunset = gradient.fromPhase === 'daylight' && gradient.toPhase === 'twilight';
 
     if (isSunrise) {
-      const [a, b] = isDark ? sunriseGradientDark : sunriseGradientLight;
+      const [a, b] = dark ? sunriseGradientDark : sunriseGradientLight;
       return `linear-gradient(to right, ${from} ${lo}%, ${a} ${pct}%, ${b} ${hi}%, ${to})`;
     }
     if (isSunset) {
-      const [a, b] = isDark ? sunsetGradientDark : sunsetGradientLight;
+      const [a, b] = dark ? sunsetGradientDark : sunsetGradientLight;
       return `linear-gradient(to right, ${from}, ${a} ${lo}%, ${b} ${pct}%, ${to} ${hi}%)`;
     }
 

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { describeBirdaFailure, rangeFilterDisabledReason, speciesFetchProblem, stripAnsi } from './birda-error';
+import {
+  describeBirdaFailure,
+  failureText,
+  rangeFilterDisabledReason,
+  speciesFetchProblem,
+  stripAnsi,
+} from './birda-error';
 
 const ESC = String.fromCharCode(27);
 
@@ -27,6 +33,19 @@ describe('describeBirdaFailure', () => {
     expect(r.details).toContain('first problem');
   });
 
+  it('adds the innermost cause of the last error', () => {
+    const message = [
+      'error: first problem',
+      '  caused by: something else',
+      "error: failed to download from 'https://x/model.onnx'",
+      '  caused by: client error (Connect)',
+      '  caused by: Connection refused (os error 61)',
+    ].join('\n');
+    expect(describeBirdaFailure(message).headline).toBe(
+      "failed to download from 'https://x/model.onnx': Connection refused (os error 61)",
+    );
+  });
+
   it('falls back to the last tracing ERROR line', () => {
     const r = describeBirdaFailure('Analysis failed\n2026-05-15T05:30:00Z  ERROR birda::run: could not open device');
     expect(r.headline).toBe('could not open device');
@@ -44,6 +63,16 @@ describe('describeBirdaFailure', () => {
       headline: 'Analysis failed: birda exited with code 1',
       details: null,
     });
+  });
+});
+
+describe('failureText', () => {
+  it('reads an error that crossed IPC, and anything else that was thrown', () => {
+    const error = new Error(
+      "Error invoking remote method 'birda:models-manifest': Error: birda command failed: error: registry is damaged\n",
+    );
+    expect(failureText(error)).toBe('registry is damaged');
+    expect(failureText('no network')).toBe('no network');
   });
 });
 

@@ -20,8 +20,6 @@
   import AppMap from '../AppMap.svelte';
   import * as m from '$paraglide/messages';
   import { getLocale } from '$paraglide/runtime';
-  import { appState } from '$lib/stores/app.svelte';
-  import { formatFileSize, formatNumber } from '$lib/utils/format';
   import { baseMapStyle, FIRST_BASE_LAYER, mapColors } from '$lib/gallery/mapStyle';
   import {
     buildZones,
@@ -31,6 +29,8 @@
     type Position,
     type RegionShape,
   } from '$lib/gallery/zones';
+  import { isDark } from '$lib/stores/app.svelte';
+  import { variantFacts } from '$lib/stores/gallery.svelte';
   import type { GeoPoint, ManifestVariant } from '$shared/types';
 
   const {
@@ -68,45 +68,43 @@
   let map = $state.raw<Map>();
   let pointed = $state.raw<{ region: string; x: number; y: number }>();
 
-  const colors = $derived(mapColors(appState.isDark));
+  const colors = $derived(mapColors(isDark()));
   const style = $derived(baseMapStyle(colors, getLocale()));
 
-  const bySlug = $derived(new globalThis.Map(regions.map((r) => [r.region, r])));
   const zones = $derived(buildZones(regions));
-  const extent = $derived.by(() => {
-    const region = selected === undefined ? undefined : bySlug.get(selected);
-    return region ? regionExtent(region.bboxes) : { area: [], outline: [] };
-  });
+  const extent = $derived(regionExtent(regions.find((r) => r.region === selected)?.bboxes ?? []));
 
   const collection = <T,>(features: T[]) => ({ type: 'FeatureCollection' as const, features });
-  const areaFeature = (region: string, area: Position[][]) => ({
-    type: 'Feature' as const,
-    properties: { region },
-    geometry: { type: 'MultiPolygon' as const, coordinates: area.map((ring) => [[...ring, ring[0]]]) },
+  const polygons = (rings: Position[][]) => ({
+    type: 'MultiPolygon' as const,
+    coordinates: rings.map((ring) => [[...ring, ring[0]]]),
   });
-  const outlineFeature = (region: string, outline: [Position, Position][]) => ({
-    type: 'Feature' as const,
-    properties: { region },
-    geometry: { type: 'MultiLineString' as const, coordinates: outline },
-  });
+  const lines = (segments: [Position, Position][]) => ({ type: 'MultiLineString' as const, coordinates: segments });
 
-  const areas = $derived(collection(zones.map((z) => areaFeature(z.region, z.area))));
-  const outlines = $derived(collection(zones.map((z) => outlineFeature(z.region, z.outline))));
-  const labels = $derived(
+  const areas = $derived(
     collection(
-      zones.map((z) => {
-        const region = bySlug.get(z.region);
-        const [west, south, east, north] = regionBounds(region?.bboxes ?? []);
+      zones.map(({ region, area }) => ({
+        type: 'Feature' as const,
+        properties: { region },
+        geometry: polygons(area),
+      })),
+    ),
+  );
+  const borders = $derived(lines(zones.flatMap((z) => z.outline)));
+  const names = $derived(
+    collection(
+      zones.map(({ region, region_name: name, bboxes, label }) => {
+        const [west, south, east, north] = regionBounds(bboxes);
         const span = Math.max(east - west, north - south);
         return {
           type: 'Feature' as const,
           properties: {
-            region: z.region,
-            name: region?.region_name ?? z.region,
+            region,
+            name: name ?? region,
             // Zoom from which the zone itself is easy to see; 0 for zones that always are.
             dotUntil: span < SMALL_ZONE_DEGREES ? ONE_DEGREE_ZOOM - Math.log2(span) : 0,
           },
-          geometry: { type: 'Point' as const, coordinates: z.label },
+          geometry: { type: 'Point' as const, coordinates: label },
         };
       }),
     ),
@@ -133,12 +131,20 @@
   });
 
   const hovered = $derived(pointed?.region ?? highlighted);
-  const pointedRegion = $derived(pointed && bySlug.get(pointed.region));
+  const pointedRegion = $derived(pointed && regions.find((r) => r.region === pointed?.region));
 
   function handlePointer(e: MapLayerMouseEvent) {
     const region: unknown = e.features?.[0]?.properties.region;
     pointed = typeof region === 'string' ? { region, x: e.point.x, y: e.point.y } : undefined;
   }
+
+  function handleLeave() {
+    pointed = undefined;
+  }
+
+  /** Puts the tip beside the pointer, on the side of it that has more room. */
+  const tipSide = (at: number, size: number | undefined): string =>
+    at > (size ?? 0) / 2 ? 'calc(-100% - 14px)' : '14px';
 
   const FIT = { padding: 40, maxZoom: 4.5 };
 
@@ -158,7 +164,11 @@
   {/if}
 {/snippet}
 
-<div class="region-map relative h-full w-full overflow-hidden">
+{#snippet control(label: string, Icon: typeof Plus, onclick: () => void)}
+  <button class="btn btn-sm btn-square join-item" aria-label={label} title={label} {onclick}><Icon size={16} /></button>
+{/snippet}
+
+<div class="relative h-full w-full overflow-hidden">
   <AppMap
     {style}
     class="h-full w-full"
@@ -187,20 +197,18 @@
         beforeId={FIRST_BASE_LAYER}
         paint={{ 'fill-color': zoneColor, 'fill-antialias': false }}
         onmousemove={handlePointer}
-        onmouseleave={() => {
-          pointed = undefined;
-        }}
+        onmouseleave={handleLeave}
       />
       {@render states('zones')}
     </GeoJSONSource>
-    <GeoJSONSource id="selected-area" data={collection([areaFeature('', extent.area)])} tolerance={0}>
+    <GeoJSONSource id="selected-area" data={polygons(extent.area)} tolerance={0}>
       <FillLayer
         id="selected-area"
         beforeId={FIRST_BASE_LAYER}
         paint={{ 'fill-color': colors.accent, 'fill-opacity': 0.25, 'fill-antialias': false }}
       />
     </GeoJSONSource>
-    <GeoJSONSource id="zone-borders" data={outlines} tolerance={0}>
+    <GeoJSONSource id="zone-borders" data={borders} tolerance={0}>
       <LineLayer
         id="zone-borders"
         beforeId={FIRST_BASE_LAYER}
@@ -208,14 +216,14 @@
         paint={{ 'line-color': colors.zoneBorder, 'line-width': 1.5 }}
       />
     </GeoJSONSource>
-    <GeoJSONSource id="selected-outline" data={collection([outlineFeature('', extent.outline)])} tolerance={0}>
+    <GeoJSONSource id="selected-outline" data={lines(extent.outline)} tolerance={0}>
       <LineLayer
         id="selected-outline"
         layout={{ 'line-cap': 'round' }}
         paint={{ 'line-color': colors.accent, 'line-width': 2 }}
       />
     </GeoJSONSource>
-    <GeoJSONSource id="region-names" data={labels} promoteId="region">
+    <GeoJSONSource id="region-names" data={names} promoteId="region">
       <CircleLayer
         id="small-regions"
         filter={isSmall}
@@ -226,9 +234,7 @@
           'circle-stroke-width': 1.5,
         }}
         onmousemove={handlePointer}
-        onmouseleave={() => {
-          pointed = undefined;
-        }}
+        onmouseleave={handleLeave}
       />
       <SymbolLayer
         id="small-region-names"
@@ -255,64 +261,28 @@
 
   {#if map}
     <div class="join join-vertical absolute top-3 right-3 shadow-sm">
-      <button
-        class="btn btn-sm btn-square join-item"
-        aria-label={m.gallery_map_zoomIn()}
-        title={m.gallery_map_zoomIn()}
-        onclick={() => map?.zoomIn()}
-      >
-        <Plus size={16} />
-      </button>
-      <button
-        class="btn btn-sm btn-square join-item"
-        aria-label={m.gallery_map_zoomOut()}
-        title={m.gallery_map_zoomOut()}
-        onclick={() => map?.zoomOut()}
-      >
-        <Minus size={16} />
-      </button>
-      <button
-        class="btn btn-sm btn-square join-item"
-        aria-label={m.gallery_map_world()}
-        title={m.gallery_map_world()}
-        onclick={() => map?.fitBounds(WORLD, WORLD_FIT)}
-      >
-        <Maximize size={14} />
-      </button>
+      {@render control(m.gallery_map_zoomIn(), Plus, () => map?.zoomIn())}
+      {@render control(m.gallery_map_zoomOut(), Minus, () => map?.zoomOut())}
+      {@render control(m.gallery_map_world(), Maximize, () => map?.fitBounds(WORLD, WORLD_FIT))}
     </div>
   {/if}
 
   {#if pointed && pointedRegion}
     <div
       class="region-tip"
-      class:flip={map && pointed.x > map.getContainer().clientWidth / 2}
       style:left="{pointed.x}px"
       style:top="{pointed.y}px"
+      style:translate="{tipSide(pointed.x, map?.getContainer().clientWidth)}
+      {tipSide(pointed.y, map?.getContainer().clientHeight)}"
       aria-hidden="true"
     >
       <strong>{pointedRegion.region_name ?? pointedRegion.region}</strong>
-      <span>
-        {#if pointedRegion.classes !== undefined}{m.gallery_speciesCount({
-            count: formatNumber(pointedRegion.classes),
-          })}{/if}
-        {#if pointedRegion.size_bytes !== undefined}
-          · {formatFileSize(pointedRegion.size_bytes)}{/if}
-      </span>
+      <span>{variantFacts(pointedRegion).join(' · ')}</span>
     </div>
   {/if}
 </div>
 
 <style>
-  .region-map :global(.maplibregl-ctrl-attrib) {
-    background: color-mix(in oklab, var(--color-base-100) 80%, transparent);
-    color: var(--color-base-content);
-    font-size: 0.625rem;
-  }
-
-  .region-map :global(.maplibregl-ctrl-attrib a) {
-    color: var(--color-base-content);
-  }
-
   .region-tip {
     position: absolute;
     display: grid;
@@ -324,10 +294,5 @@
     line-height: 1.35;
     white-space: nowrap;
     pointer-events: none;
-    translate: 14px 14px;
-  }
-
-  .region-tip.flip {
-    translate: calc(-100% - 14px) 14px;
   }
 </style>

@@ -30,19 +30,6 @@ export interface CudaDownloadProgress {
 export interface CudaDownloadFinished {
   outcome: 'installed' | 'cancelled' | 'failed';
   error?: string | undefined;
-  /** birda's code for the failure, when it reported one. */
-  errorCode?: string | undefined;
-}
-
-/** One region whose boxes contain a looked-up point (from `birda models regions <id> --lat --lon`). */
-export interface RegionLookupMatch {
-  region: string;
-  region_name?: string;
-}
-
-/** What birda answers for a point: every region that covers it, best first. None means the global model. */
-export interface RegionLookup {
-  matches: RegionLookupMatch[];
 }
 
 export interface CudaDownloadResult {
@@ -520,8 +507,6 @@ export interface ModelInstallRequest {
   id: string;
   region?: string | undefined;
   variant?: string | undefined;
-  /** Keys (see documentKey) of the documents the user agreed to. The main process does not echo them back. */
-  agreedDocuments?: string[] | undefined;
 }
 
 /** Sent to every window on birda:models-install-finished when an install settles. */
@@ -531,17 +516,6 @@ export interface ModelInstallFinished {
   error?: string | undefined;
   /** birda's code for the failure, when it reported one. */
   errorCode?: string | undefined;
-}
-
-/** One region whose boxes contain a looked-up point (from `birda models regions <id> --lat --lon`). */
-export interface RegionLookupMatch {
-  region: string;
-  region_name?: string;
-}
-
-/** What birda answers for a point: every region that covers it, best first. None means the global model. */
-export interface RegionLookup {
-  matches: RegionLookupMatch[];
 }
 
 /** Structured install progress parsed from birda's stderr progress bar. */

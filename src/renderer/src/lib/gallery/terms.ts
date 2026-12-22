@@ -1,17 +1,14 @@
-import { documentKey, requiredDocuments } from '$shared/model-terms';
-import type { ModelManifest } from '$shared/types';
+import { agreementKeys, type ModelTerms } from '$shared/model-terms';
 
 /** What a user accepts before installing from a family: its license, and each required document in the revision shown. */
-export function termsKeys(manifest: ModelManifest): string[] {
-  return [
-    `${manifest.id}:${manifest.license.type}`,
-    ...requiredDocuments(manifest.documents).map((doc) => `${manifest.id}:doc:${documentKey(doc)}`),
-  ];
-}
+export const termsKeys = ({ id, license, documents }: ModelTerms): string[] => [
+  `${id}:${license.type}`,
+  ...agreementKeys(documents).map((key) => `${id}:doc:${key}`),
+];
 
 /** Whether something in a family's terms has not been accepted yet, or has changed since. */
-export const termsPending = (manifest: ModelManifest, accepted: ReadonlySet<string>): boolean =>
-  termsKeys(manifest).some((key) => !accepted.has(key));
+export const termsPending = (terms: ModelTerms, accepted: ReadonlySet<string>): boolean =>
+  termsKeys(terms).some((key) => !accepted.has(key));
 
 export type TextBlock =
   | { kind: 'heading'; level: number; text: string }
@@ -40,7 +37,6 @@ export function readDocument(markdown: string): TextBlock[] {
   };
   let previous = '';
   for (const line of markdown.split(/\r?\n/)) {
-    const last = blocks.at(-1);
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     const item = /^\s*[-*]\s+(.+)$/.exec(line);
     if (line.startsWith('```')) {
@@ -54,15 +50,19 @@ export function readDocument(markdown: string): TextBlock[] {
       blocks.push({ kind: 'heading', level: heading[1].length, text: plain(heading[2]) });
     } else if (item) {
       flush();
+      const last = blocks.at(-1);
       if (last?.kind === 'list' && previous !== '') last.items.push(plain(item[1]));
       else blocks.push({ kind: 'list', items: [plain(item[1])] });
     } else if (line.trim() === '') {
       flush();
-    } else if (last?.kind === 'list' && previous !== '' && paragraph.length === 0 && /^\s/.test(line)) {
-      // A list item that runs over to the next line.
-      last.items.push(`${last.items.pop() ?? ''} ${plain(line)}`);
     } else {
-      paragraph.push(line.trim());
+      const last = blocks.at(-1);
+      if (last?.kind === 'list' && previous !== '' && paragraph.length === 0 && /^\s/.test(line)) {
+        // A list item that runs over to the next line.
+        last.items.push(`${last.items.pop() ?? ''} ${plain(line)}`);
+      } else {
+        paragraph.push(line.trim());
+      }
     }
     previous = line.trim();
   }

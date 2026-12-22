@@ -9,7 +9,7 @@ import {
   regionalVariants,
   replacedFamily,
   searchRegions,
-  variantForModel,
+  variantFor,
 } from './logic';
 import type { ModelManifest, ManifestVariant, InstalledModel } from '$shared/types';
 
@@ -236,17 +236,30 @@ describe('hasUpdate', () => {
   });
 });
 
-describe('variantForModel', () => {
-  const published = manifest([
-    variant({ id: 'fp32', region: 'nordic' }),
-    variant({ id: 'fp16', region: 'nordic' }),
-    variant({ id: 'fp32' }),
-  ]);
+describe('variantFor', () => {
+  const published = manifest(
+    [
+      variant({ id: 'fp32', region: 'nordic' }),
+      variant({ id: 'fp16', region: 'nordic' }),
+      variant({ id: 'int8', region: 'nordic' }),
+      variant({ id: 'fp32' }),
+    ],
+    { default_variant: 'fp16' },
+  );
 
-  it('matches region and hardware variant, or the region alone when that variant is gone', () => {
-    expect(variantForModel(installed({ id: 'm', region: 'nordic', variant: 'fp16' }), published)?.id).toBe('fp16');
-    expect(variantForModel(installed({ id: 'm', region: 'nordic', variant: 'int8' }), published)?.id).toBe('fp32');
-    expect(variantForModel(installed({ id: 'm' }), published)?.region).toBeUndefined();
-    expect(variantForModel(installed({ id: 'm', region: 'mars' }), published)).toBeUndefined();
+  it('matches the region and hardware variant', () => {
+    expect(variantFor({ region: 'nordic', variant: 'int8' }, published)?.id).toBe('int8');
+    expect(variantFor({}, published)?.region).toBeUndefined();
+  });
+
+  it('takes the default hardware variant when none is named or the named one is gone, else the first', () => {
+    expect(variantFor({ region: 'nordic' }, published)?.id).toBe('fp16');
+    expect(variantFor({ region: 'nordic', variant: 'gone' }, published)?.id).toBe('fp16');
+    expect(variantFor({ variant: 'gone' }, published)?.id).toBe('fp32');
+  });
+
+  it('finds nothing for an unknown region or without a manifest', () => {
+    expect(variantFor({ region: 'mars' }, published)).toBeUndefined();
+    expect(variantFor({ region: 'nordic' }, undefined)).toBeUndefined();
   });
 });

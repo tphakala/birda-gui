@@ -1,8 +1,8 @@
 <script lang="ts">
+  import FamilyLogo from './FamilyLogo.svelte';
   import ModelActions from './ModelActions.svelte';
-  import { Cpu, ExternalLink } from '@lucide/svelte';
+  import { ExternalLink } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { familyLogo } from '$lib/gallery/logos';
   import { familyOf, globalVariant } from '$lib/gallery/logic';
   import { galleryStore } from '$lib/stores/gallery.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
@@ -12,17 +12,12 @@
   const { family, manifest, actions }: { family: AvailableModel; manifest: ModelManifest; actions: GalleryActions } =
     $props();
 
-  const logo = $derived(familyLogo(family.id));
   const model = $derived(galleryStore.installed.find((mo) => familyOf(mo) === family.id));
 </script>
 
 <article class="border-base-300 rounded-box grid gap-4 border p-5">
   <header class="flex items-start gap-4">
-    {#if logo}
-      <img src={logo} alt="" class="size-14 rounded-lg" />
-    {:else}
-      <span class="bg-base-300 grid size-14 place-items-center rounded-lg"><Cpu size={26} /></span>
-    {/if}
+    <FamilyLogo id={family.id} class="size-14" />
     <div class="min-w-0 flex-1">
       <h3 class="text-lg font-semibold">{family.name}</h3>
       <p class="text-base-content/65 text-sm">{family.vendor}</p>

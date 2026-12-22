@@ -29,6 +29,7 @@
   .coverage {
     display: grid;
     place-items: center;
+    width: 100%;
     aspect-ratio: 4 / 3;
     overflow: hidden;
     border-radius: var(--radius-field);
@@ -40,7 +41,7 @@
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    /* Defined once by CoverageColors. */
+    /* Defined once by ModelGallery. */
     filter: url('#coverage-colors');
   }
 

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import CoverageColors from './CoverageColors.svelte';
   import DownloadProgress from './DownloadProgress.svelte';
   import FamilyPicker from './FamilyPicker.svelte';
   import InstalledView from './InstalledView.svelte';
@@ -12,30 +11,24 @@
   import { RefreshCw, X } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
   import { removeModel, setDefaultModel } from '$lib/utils/ipc';
-  import { familyOf, hasUpdate, regionalVariants, variantForModel } from '$lib/gallery/logic';
-  import { mapColors } from '$lib/gallery/mapStyle';
+  import { familyOf, hasUpdate, regionalVariants, variantFor } from '$lib/gallery/logic';
+  import { coverageColorMatrix, mapColors } from '$lib/gallery/mapStyle';
   import { termsPending } from '$lib/gallery/terms';
   import type { GalleryActions } from '$lib/gallery/actions';
-  import { appState } from '$lib/stores/app.svelte';
+  import { isDark } from '$lib/stores/app.svelte';
   import {
-    acceptTerms,
     galleryStore,
+    installAccepted,
     loadGallery,
     loadPlaces,
-    manifestOf,
     modelTitle,
     refreshInstalled,
     refreshManifest,
     titleOf,
   } from '$lib/stores/gallery.svelte';
-  import {
-    cancelModelInstall,
-    modelInstall,
-    reportInstallOutcomes,
-    startModelInstall,
-  } from '$lib/stores/modelInstall.svelte';
-  import { documentKey, requiredDocuments } from '$shared/model-terms';
-  import type { InstalledModel, ManifestVariant, ModelInstallRequest, ModelManifest } from '$shared/types';
+  import { cancelModelInstall, modelInstall, reportInstallOutcomes } from '$lib/stores/modelInstall.svelte';
+  import { failureText } from '$shared/birda-error';
+  import type { InstalledModel, ManifestVariant, ModelManifest } from '$shared/types';
 
   let error = $state<string | null>(null);
   let announcement = $state('');
@@ -46,16 +39,15 @@
   let removeError = $state<string | null>(null);
 
   const family = $derived(galleryStore.available.find((model) => model.id === galleryStore.family));
-  const manifest = $derived(manifestOf(galleryStore.family));
-  const manifestError = $derived(Object.entries(galleryStore.manifestErrors).find(([id]) => id === family?.id)?.[1]);
+  const manifest = $derived(galleryStore.manifests[galleryStore.family]);
   // A birda without manifests can still install its models one by one.
   const legacy = $derived(galleryStore.available.length > 0 && Object.keys(galleryStore.manifests).length === 0);
-  const colors = $derived(mapColors(appState.isDark));
+  const colors = $derived(mapColors(isDark()));
 
   const updates = $derived(
     galleryStore.installed.flatMap((model) => {
-      const source = manifestOf(familyOf(model));
-      const variant = variantForModel(model, source);
+      const source = galleryStore.manifests[familyOf(model)];
+      const variant = variantFor(model, source);
       return source && variant && hasUpdate(model, source) ? [{ manifest: source, variant }] : [];
     }),
   );
@@ -73,31 +65,20 @@
     },
   };
 
-  const requestedVariant = ({ id, region }: ModelInstallRequest): ManifestVariant | undefined =>
-    manifestOf(id)?.variants.find((v) => v.region === region);
-
-  function askTerms(source: ModelManifest): Promise<boolean> {
-    return new Promise((resolve) => {
-      terms = {
-        manifest: source,
-        answer: (accepted) => {
-          terms = null;
-          resolve(accepted);
-        },
-      };
+  async function askTerms(source: ModelManifest): Promise<boolean> {
+    const accepted = await new Promise<boolean>((answer) => {
+      terms = { manifest: source, answer };
     });
+    terms = null;
+    return accepted;
   }
 
   /** Installs one after another, asking for terms first where needed. Stops at the first that is declined, cancelled or fails. */
   async function installModels(items: { manifest: ModelManifest; variant: ManifestVariant }[]): Promise<void> {
     error = null;
     for (const { manifest: source, variant } of items) {
-      if (termsPending(source, galleryStore.acceptedTerms)) {
-        if (!(await askTerms(source))) return;
-        acceptTerms(source);
-      }
-      const agreedDocuments = requiredDocuments(source.documents).map(documentKey);
-      if (!(await startModelInstall({ id: source.id, region: variant.region, agreedDocuments }))) return;
+      if (termsPending(source, galleryStore.acceptedTerms) && !(await askTerms(source))) return;
+      if (!(await installAccepted(source, variant.region))) return;
     }
   }
 
@@ -108,7 +89,7 @@
     if (finished.outcome === 'installed') {
       announcement = m.gallery_installedToast({ model });
       refreshInstalled().catch((e: unknown) => {
-        error = e instanceof Error ? e.message : String(e);
+        error = failureText(e);
       });
     } else if (finished.outcome === 'cancelled') {
       announcement = m.gallery_download_cancelled();
@@ -143,7 +124,7 @@
       await setDefaultModel(model.id);
       await refreshInstalled();
     } catch (e) {
-      error = (e as Error).message;
+      error = failureText(e);
     } finally {
       changing = false;
     }
@@ -159,7 +140,7 @@
       removing = null;
       await refreshInstalled();
     } catch (e) {
-      const message = (e as Error).message;
+      const message = failureText(e);
       // The page behind the dialog is inert, so a failed removal shows in the dialog.
       if (removing) removeError = m.settings_models_failedRemove({ modelId: modelTitle(model), error: message });
       else error = message;
@@ -170,7 +151,12 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col gap-3" style:--map-covered={colors.covered} style:--map-partly={colors.zone}>
-  <CoverageColors />
+  <!-- The filter every CoverageMap on the page refers to. -->
+  <svg class="absolute size-0" aria-hidden="true">
+    <filter id="coverage-colors" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values={coverageColorMatrix(colors)} />
+    </filter>
+  </svg>
 
   <div class="flex min-h-10 items-center gap-3">
     <div class="tabs tabs-box tabs-sm" role="radiogroup" aria-label={m.gallery_view_label()}>
@@ -190,13 +176,12 @@
     <!-- The install in flight, on both tabs, so it can be followed and cancelled from anywhere in the gallery. -->
     <div class="flex min-w-0 flex-1 items-center gap-3">
       {#if modelInstall.current}
-        <span class="truncate text-sm font-medium">
-          {titleOf(modelInstall.current.request.id, modelInstall.current.request.region)}
-        </span>
+        {@const { request, progress } = modelInstall.current}
+        <span class="truncate text-sm font-medium">{titleOf(request.id, request.region)}</span>
         <div class="w-52 shrink-0">
           <DownloadProgress
-            progress={modelInstall.current.progress}
-            size={requestedVariant(modelInstall.current.request)?.size_bytes}
+            {progress}
+            size={variantFor(request, galleryStore.manifests[request.id])?.size_bytes}
             oncancel={actions.cancelInstall}
           />
         </div>
@@ -248,7 +233,9 @@
     <FamilyPicker />
     {#if !manifest}
       <div role="alert" class="alert alert-warning">
-        <span class="flex-1">{m.gallery_family_failed({ model: family.name, error: manifestError ?? '' })}</span>
+        <span class="flex-1">
+          {m.gallery_family_failed({ model: family.name, error: galleryStore.manifestErrors[family.id] ?? '' })}
+        </span>
         <button class="btn btn-sm" onclick={load}>{m.gallery_error_retry()}</button>
       </div>
     {:else if regionalVariants(manifest).length > 0}
@@ -263,7 +250,7 @@
   {#if terms}
     {@const { manifest: source, answer } = terms}
     <TermsDialog
-      manifest={source}
+      terms={source}
       vendor={galleryStore.available.find((model) => model.id === source.id)?.vendor}
       onaccept={() => {
         answer(true);

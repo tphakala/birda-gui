@@ -3,8 +3,8 @@
   import ModelActions from './ModelActions.svelte';
   import { CircleCheckBig, Download, Globe } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { formatFileSize, formatNumber } from '$lib/utils/format';
   import { hasUpdate, type CountryHit } from '$lib/gallery/logic';
+  import { variantFacts } from '$lib/stores/gallery.svelte';
   import { installOf } from '$lib/stores/modelInstall.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
   import type { InstalledModel, ManifestVariant, ModelManifest } from '$shared/types';
@@ -38,14 +38,6 @@
   const detailId = $props.id();
   const name = $derived(variant.region_name ?? variant.region ?? m.gallery_global_title());
   const install = $derived(installOf(manifest.id, variant.region));
-  const facts = $derived(
-    [
-      variant.classes !== undefined && m.gallery_speciesCount({ count: formatNumber(variant.classes) }),
-      variant.size_bytes !== undefined && formatFileSize(variant.size_bytes),
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  );
 
   /** Countries listed before the rest are folded away; one region covers more than seventy. */
   const FEW = 8;
@@ -95,7 +87,7 @@
           {#if hit}
             {hit.coverage === 'core' ? hit.country : m.gallery_search_partOf({ country: hit.country })} ·
           {/if}
-          {facts}
+          {variantFacts(variant).join(' · ')}
         </span>
       </span>
     </button>
@@ -189,10 +181,6 @@
   .thumb {
     display: grid;
     place-items: center;
-  }
-
-  .thumb :global(.coverage) {
-    width: 100%;
   }
 
   .detail {

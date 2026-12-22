@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { Cpu } from '@lucide/svelte';
+  import FamilyLogo from './FamilyLogo.svelte';
   import * as m from '$paraglide/messages';
   import { formatNumber } from '$lib/utils/format';
-  import { familyLogo } from '$lib/gallery/logos';
   import { globalVariant, regionalVariants } from '$lib/gallery/logic';
-  import { galleryStore, manifestOf } from '$lib/stores/gallery.svelte';
+  import { galleryStore } from '$lib/stores/gallery.svelte';
   import type { AvailableModel } from '$shared/types';
 
   /** What sets a family apart in one line: its size and regions when it has any, else birda's description. */
   function summary(family: AvailableModel): string {
-    const manifest = manifestOf(family.id);
+    const manifest = galleryStore.manifests[family.id];
     const regions = regionalVariants(manifest).length;
     if (!manifest || regions === 0) return family.description;
     const species = globalVariant(manifest)?.classes;
@@ -22,12 +21,9 @@
 <fieldset class="families">
   <legend class="sr-only">{m.gallery_family_label()}</legend>
   {#each galleryStore.available as family (family.id)}
-    {@const logo = familyLogo(family.id)}
     <label class="family">
       <input type="radio" name="model-family" class="sr-only" value={family.id} bind:group={galleryStore.family} />
-      <span class="logo">
-        {#if logo}<img src={logo} alt="" />{:else}<Cpu size={18} />{/if}
-      </span>
+      <FamilyLogo id={family.id} class="size-8" />
       <span class="min-w-0">
         <span class="block truncate text-sm font-semibold" title={family.name}>{family.name}</span>
         <span class="text-base-content/65 block truncate text-xs" title={summary(family)}>{summary(family)}</span>
@@ -68,22 +64,5 @@
   .family:has(input:focus-visible) {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
-  }
-
-  .logo {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    overflow: hidden;
-    border-radius: var(--radius-field);
-    background: var(--color-base-300);
-  }
-
-  .logo img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
 </style>

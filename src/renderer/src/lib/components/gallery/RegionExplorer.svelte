@@ -6,7 +6,7 @@
   import * as m from '$paraglide/messages';
   import { formatNumber } from '$lib/utils/format';
   import { latestRequest } from '$lib/utils/latest';
-  import { lookUpRegion } from '$lib/utils/ipc';
+  import { lookUpRegions } from '$lib/utils/ipc';
   import {
     familyOf,
     globalVariant,
@@ -20,18 +20,20 @@
   import { regionBounds, type Bounds, type RegionShape } from '$lib/gallery/zones';
   import { galleryStore, samePlace, type Place } from '$lib/stores/gallery.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
+  import { failureText } from '$shared/birda-error';
   import type { GeoPoint, ManifestVariant, ModelManifest } from '$shared/types';
 
   /** Browses a family with regional models: the best ones for a place, a search, and every region by continent, beside a map. */
   const { manifest, actions }: { manifest: ModelManifest; actions: GalleryActions } = $props();
 
+  const family = $derived(manifest.id);
   const regions = $derived(regionalVariants(manifest));
   const mapped = $derived(
     regions.filter((v): v is typeof v & RegionShape => v.bboxes !== undefined && v.bboxes.length > 0),
   );
   const worldwide = $derived(globalVariant(manifest));
   const continents = $derived(groupVariants(regions));
-  const installedHere = $derived(galleryStore.installed.filter((model) => familyOf(model) === manifest.id));
+  const installedHere = $derived(galleryStore.installed.filter((model) => familyOf(model) === family));
   const installedRegions = $derived(new Set(installedHere.flatMap((model) => model.region ?? [])));
 
   let query = $state('');
@@ -49,7 +51,7 @@
   let matches = $state.raw<string[] | null>(null);
   let lookupError = $state('');
   const placeVariants = $derived.by((): ManifestVariant[] => {
-    if (!galleryStore.place || !matches) return [];
+    if (!matches) return [];
     const covering = matches.flatMap((slug) => regions.find((v) => v.region === slug) ?? []);
     return covering.length > 0 ? covering : worldwide ? [worldwide] : [];
   });
@@ -60,13 +62,13 @@
 
   $effect(() => {
     const { place } = galleryStore;
-    const family = manifest.id;
+    const _family = family; // re-run when the family changes
     untrack(() => {
-      void findModels(family, place);
+      void findModels(place);
     });
   });
 
-  async function findModels(family: string, place: Place | null): Promise<void> {
+  async function findModels(place: Place | null): Promise<void> {
     const isLatest = lookupRequest();
     const moveMap = !pickedOnMap;
     pickedOnMap = false;
@@ -79,11 +81,11 @@
     let found: string[] = [];
     if (mapped.length > 0) {
       try {
-        found = (await lookUpRegion(family, place.lat, place.lon)).matches.map((match) => match.region);
+        found = await lookUpRegions(family, place.lat, place.lon);
       } catch (e) {
         if (isLatest()) {
           matches = null;
-          lookupError = e instanceof Error ? e.message : String(e);
+          lookupError = failureText(e);
         }
         return;
       }

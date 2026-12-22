@@ -1,11 +1,17 @@
 /**
  * Helpers that turn raw birda failures into text a person can act on: ANSI
  * escapes and Electron's IPC prefix are removed, the last error line becomes the
- * headline, and known range-filter problems are recognised.
+ * headline with its innermost cause, and known range-filter problems are
+ * recognised.
  */
 
 const ANSI_PATTERN = new RegExp(String.raw`\u001B\[[0-9;?]*[ -/]*[@-~]`, 'g');
 const IPC_PREFIX = /^Error invoking remote method '[^']*': (?:\w*Error: )?/;
+
+// birda prints each cause of an error on a line of its own, the innermost last.
+const CAUSE_PATTERN = /^\s*caused by:\s*(?=\S)/;
+// The main process puts what failed in front, as in "birda command failed: error: ...".
+const ERROR_PATTERN = /^(?!\s*caused by:)(?:[^:]+: )?\s*error:\s*(.+)$/i;
 
 export function stripAnsi(s: string): string {
   return s.replace(ANSI_PATTERN, '');
@@ -24,15 +30,22 @@ export function describeBirdaFailure(message: string): BirdaFailure {
   // The last line of either form wins.
   for (let i = lines.length - 1; i >= 0 && headline === undefined; i--) {
     const line = lines[i] ?? '';
-    const found = (/^\s*error:\s*(.+)$/i.exec(line) ?? /\sERROR\s+[^\s:]+(?:::\S+)*:\s*(.+)$/.exec(line))?.[1]?.trim();
+    const found = (ERROR_PATTERN.exec(line) ?? /\sERROR\s+[^\s:]+(?:::\S+)*:\s*(.+)$/.exec(line))?.[1]?.trim();
     // An error line with no text after the marker says nothing; keep looking.
-    if (found) headline = found;
+    if (found) {
+      const cause = lines.slice(i + 1).findLast((l) => CAUSE_PATTERN.test(l));
+      headline = cause ? `${found}: ${cause.replace(CAUSE_PATTERN, '').trim()}` : found;
+    }
   }
   return {
     headline: headline ?? (lines.length > 0 ? lines[0].trim() : cleaned),
     details: lines.length > 1 ? cleaned : null,
   };
 }
+
+/** One line on why something that reached birda failed, from whatever it threw. */
+export const failureText = (thrown: unknown): string =>
+  describeBirdaFailure(thrown instanceof Error ? thrown.message : String(thrown)).headline;
 
 /** Birda warnings that turn range filtering off, each with the reason to report. */
 const RANGE_FILTER_WARNINGS: readonly (readonly [RegExp, string | null])[] = [

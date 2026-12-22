@@ -32,7 +32,6 @@ export function installOf(family: string, region: string | undefined): ModelInst
 let finishedCount = 0;
 let syncing = false;
 
-// Main echoes the request without agreedDocuments, so that is not compared.
 function sameRequest(a: ModelInstallRequest, b: ModelInstallRequest): boolean {
   return a.id === b.id && a.region === b.region && a.variant === b.variant;
 }
@@ -81,18 +80,19 @@ export function followModelInstalls(): () => void {
 }
 
 /**
- * Starts an install. Resolves true when it installed, false when it was
- * cancelled, failed or refused (another install is running); how it ended is
- * reported through lastFinished.
+ * Starts an install, with the keys (see agreementKeys) of the documents the user
+ * agreed to. Resolves true when it installed, false when it was cancelled, failed
+ * or refused (another install is running); how it ended is reported through
+ * lastFinished.
  */
-export async function startModelInstall(request: ModelInstallRequest): Promise<boolean> {
+export async function startModelInstall(request: ModelInstallRequest, agreedDocuments: string[]): Promise<boolean> {
   if (modelInstall.current) return false;
   modelInstall.current = { request, progress: null };
   // The state proxy, not the plain object, so the identity checks below match.
   const mine = modelInstall.current;
   const seenAt = finishedCount;
   try {
-    await installModel(request);
+    await installModel(request, agreedDocuments);
     return true;
   } catch {
     if (finishedCount === seenAt) {

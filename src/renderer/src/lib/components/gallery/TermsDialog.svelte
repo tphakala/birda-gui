@@ -1,31 +1,34 @@
 <script lang="ts">
-  import { showModal } from '$lib/utils/dialog';
+  import Modal from '../Modal.svelte';
   import { ExternalLink } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { getModelDocument } from '$lib/utils/ipc';
-  import { documentKey, requiredDocuments } from '$shared/model-terms';
   import { readDocument } from '$lib/gallery/terms';
-  import type { ModelDocument, ModelManifest } from '$shared/types';
+  import { getModelDocument } from '$lib/utils/ipc';
+  import { requiredDocuments, type ModelTerms } from '$shared/model-terms';
+  import type { ModelDocument } from '$shared/types';
 
   /** Shows a family's license and documents, and asks to accept them before an install. */
   const {
-    manifest,
+    terms,
     vendor,
     onaccept,
     oncancel,
-  }: { manifest: ModelManifest; vendor?: string | undefined; onaccept: () => void; oncancel: () => void } = $props();
+  }: { terms: ModelTerms; vendor?: string | undefined; onaccept: () => void; oncancel: () => void } = $props();
 
-  let dialog = $state<HTMLDialogElement>();
-  const titleId = $props.id();
-
-  const required = $derived(requiredDocuments(manifest.documents));
-  // What the user has to read comes first.
-  const documents = $derived([...required, ...(manifest.documents ?? []).filter((doc) => !doc.requires_agreement)]);
+  const required = $derived(requiredDocuments(terms.documents));
+  // What the user has to read comes first, and shows first.
+  const documents = $derived([...required, ...(terms.documents ?? []).filter((doc) => !doc.requires_agreement)]);
+  let current = $derived(required.at(0));
   let agreed = $state(false);
 
-  // The required documents are what the user has to read, so one of them is open at first.
-  let shown = $state.raw<ModelDocument | undefined>();
-  const current = $derived(shown ?? required.at(0));
+  // Kept while the dialog is open, so going back to a document does not download it again.
+  const texts: Partial<Record<string, Promise<string>>> = {};
+  function textOf(sha256: string): Promise<string> {
+    return (texts[sha256] ??= getModelDocument(terms.id, sha256).catch((e: unknown) => {
+      texts[sha256] = undefined;
+      throw e;
+    }));
+  }
 
   function documentName(doc: ModelDocument): string {
     if (doc.kind === 'license') return m.gallery_document_license();
@@ -34,39 +37,41 @@
   }
 </script>
 
-<dialog class="modal" bind:this={dialog} {@attach showModal} onclose={oncancel} aria-labelledby={titleId}>
-  <div class="modal-box terms">
-    <header>
-      <h2 id={titleId} class="text-lg font-semibold">{m.gallery_terms_title({ model: manifest.name })}</h2>
-      {#if vendor}<p class="text-base-content/65 text-sm">{vendor}</p>{/if}
-    </header>
+<Modal
+  bind:open={() => true, oncancel}
+  title={m.gallery_terms_title({ model: terms.name })}
+  maxWidth="max-w-2xl"
+  showCloseButton={false}
+>
+  <div class="grid gap-4">
+    {#if vendor}<p class="text-base-content/65 -mt-4 text-sm">{vendor}</p>{/if}
 
     <dl class="facts">
       <div>
         <dt>{m.settings_licenseModal_license()}</dt>
         <dd>
-          {#if manifest.license.url}
-            <a href={manifest.license.url} target="_blank" rel="noopener noreferrer" class="link link-primary">
-              {manifest.license.type}
+          {#if terms.license.url}
+            <a href={terms.license.url} target="_blank" rel="noopener noreferrer" class="link link-primary">
+              {terms.license.type}
             </a>
           {:else}
-            {manifest.license.type}
+            {terms.license.type}
           {/if}
         </dd>
       </div>
       <div>
         <dt>{m.settings_licenseModal_commercialUse()}</dt>
-        <dd class:font-semibold={!manifest.license.commercial_use}>
-          {manifest.license.commercial_use ? m.settings_licenseModal_allowed() : m.settings_licenseModal_notAllowed()}
+        <dd class:font-semibold={!terms.license.commercial_use}>
+          {terms.license.commercial_use ? m.settings_licenseModal_allowed() : m.settings_licenseModal_notAllowed()}
         </dd>
       </div>
-      {#if manifest.license.attribution_required}
+      {#if terms.license.attribution_required}
         <div>
           <dt>{m.gallery_terms_attribution()}</dt>
           <dd>{m.gallery_license_required()}</dd>
         </div>
       {/if}
-      {#if manifest.license.share_alike}
+      {#if terms.license.share_alike}
         <div>
           <dt>{m.gallery_license_shareAlike()}</dt>
           <dd>{m.gallery_license_required()}</dd>
@@ -75,14 +80,14 @@
     </dl>
 
     {#if current}
-      <section class="document">
+      <section class="grid gap-2">
         <div class="flex items-center gap-2">
-          {#each documents as doc (documentKey(doc))}
+          {#each documents as doc (doc.url)}
             <button
               class="btn btn-sm"
               class:btn-active={doc === current}
               aria-pressed={doc === current}
-              onclick={() => (shown = doc)}
+              onclick={() => (current = doc)}
             >
               {documentName(doc)}
             </button>
@@ -99,7 +104,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_autofocus (focus lets the keyboard scroll the text, and the dialog starts at what has to be read) -->
         <div class="text" role="region" aria-label={documentName(current)} tabindex="0" autofocus>
           {#if current.sha256}
-            {#await getModelDocument(manifest.id, current.sha256)}
+            {#await textOf(current.sha256)}
               <span class="loading loading-spinner loading-sm" role="status" aria-label={m.common_loading()}></span>
             {:then text}
               {#each readDocument(text) as block, i (i)}
@@ -131,28 +136,19 @@
         <span>{m.gallery_terms_agree({ documents: required.map(documentName).join(', ') })}</span>
       </label>
     {:else}
-      <p class="text-base-content/65 text-sm">{m.gallery_license_agree({ license: manifest.license.type })}</p>
+      <p class="text-base-content/65 text-sm">{m.gallery_license_agree({ license: terms.license.type })}</p>
     {/if}
-
-    <div class="flex justify-end gap-2">
-      <button class="btn btn-sm" onclick={() => dialog?.close()}>{m.common_button_cancel()}</button>
-      <button class="btn btn-primary btn-sm" disabled={required.length > 0 && !agreed} onclick={onaccept}>
-        {required.length > 0 ? m.gallery_terms_agreeInstall() : m.gallery_license_acceptInstall()}
-      </button>
-    </div>
   </div>
-  <form method="dialog" class="modal-backdrop">
-    <button tabindex="-1" aria-label={m.common_button_close()}>close</button>
-  </form>
-</dialog>
+
+  {#snippet actions()}
+    <button class="btn btn-sm" onclick={oncancel}>{m.common_button_cancel()}</button>
+    <button class="btn btn-primary btn-sm" disabled={required.length > 0 && !agreed} onclick={onaccept}>
+      {required.length > 0 ? m.gallery_terms_agreeInstall() : m.gallery_license_acceptInstall()}
+    </button>
+  {/snippet}
+</Modal>
 
 <style>
-  .terms {
-    display: grid;
-    gap: 1rem;
-    max-width: 42rem;
-  }
-
   .facts {
     display: flex;
     flex-wrap: wrap;
@@ -163,11 +159,6 @@
   .facts dt {
     color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
     font-size: 0.75rem;
-  }
-
-  .document {
-    display: grid;
-    gap: 0.5rem;
   }
 
   .text {

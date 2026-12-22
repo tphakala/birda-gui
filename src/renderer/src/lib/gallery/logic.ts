@@ -37,24 +37,34 @@ export function regionalVariants(manifest: ModelManifest | undefined): (Manifest
   return [...byRegion.values()];
 }
 
-/** The family's global variant (no region), preferring default_variant. */
-export function globalVariant(manifest: ModelManifest): ManifestVariant | undefined {
+/**
+ * The variant an installed model or an install request refers to: the one of its
+ * region, by preference the same hardware variant, then the one birda installs by
+ * default.
+ */
+export function variantFor(
+  { region, variant }: { region?: string | undefined; variant?: string | undefined },
+  manifest: ModelManifest | undefined,
+): ManifestVariant | undefined {
+  const inRegion = manifest?.variants.filter((v) => v.region === region) ?? [];
   return (
-    manifest.variants.find((v) => !v.region && v.id === manifest.default_variant) ??
-    manifest.variants.find((v) => !v.region)
+    inRegion.find((v) => v.id === variant) ?? inRegion.find((v) => v.id === manifest?.default_variant) ?? inRegion.at(0)
   );
 }
 
-export interface RegionGroup<V extends ManifestVariant = ManifestVariant> {
+/** The family's global variant, if it has one. */
+export const globalVariant = (manifest: ModelManifest): ManifestVariant | undefined => variantFor({}, manifest);
+
+export interface RegionGroup {
   slug: string;
   name: string;
   order: number;
-  items: V[];
+  items: ManifestVariant[];
 }
 
 /** Group region variants by continent, ordered by the manifest's group_order. */
-export function groupVariants<V extends ManifestVariant>(variants: V[]): RegionGroup<V>[] {
-  const byGroup = new Map<string, RegionGroup<V>>();
+export function groupVariants(variants: ManifestVariant[]): RegionGroup[] {
+  const byGroup = new Map<string, RegionGroup>();
   for (const v of variants) {
     const slug = v.group ?? 'other';
     let group = byGroup.get(slug);
@@ -73,9 +83,11 @@ export interface CountryHit {
   coverage: keyof RegionCountries;
 }
 
-export interface RegionMatch<V extends ManifestVariant = ManifestVariant> {
-  variant: V;
-  hit?: CountryHit;
+export interface RegionMatch {
+  variant: ManifestVariant;
+  /** Lower is better. */
+  rank: number;
+  hit?: CountryHit | undefined;
 }
 
 /** Whether a folded query starts a word of the text, so "aland" finds "Åland Islands" but not "New Zealand". */
@@ -106,20 +118,19 @@ function findCountry(
  * else an exact country name, else a word start in the region name, a country or
  * the continent. The first rule that finds anything wins.
  */
-export function searchRegions<V extends ManifestVariant>(variants: V[], query: string): RegionMatch<V>[] {
+export function searchRegions(variants: ManifestVariant[], query: string): RegionMatch[] {
   const text = query.trim();
   const folded = foldText(text);
   if (!folded) return [];
 
-  const ranked = (find: (variant: V) => { rank: number; hit?: CountryHit } | undefined): RegionMatch<V>[] =>
+  const ranked = (find: (variant: ManifestVariant) => Omit<RegionMatch, 'variant'> | undefined): RegionMatch[] =>
     variants
       .flatMap((variant) => {
         const found = find(variant);
         return found ? [{ variant, ...found }] : [];
       })
-      .sort((a, b) => a.rank - b.rank)
-      .map(({ variant, hit }) => (hit ? { variant, hit } : { variant }));
-  const byCountry = (variant: V, matches: Parameters<typeof findCountry>[1]) => {
+      .sort((a, b) => a.rank - b.rank);
+  const byCountry = (variant: ManifestVariant, matches: Parameters<typeof findCountry>[1]) => {
     const hit = findCountry(variant, matches);
     return hit && { rank: hit.coverage === 'core' ? 1 : 2, hit };
   };
@@ -151,21 +162,12 @@ export function parseCoordinates(text: string): GeoPoint | null {
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
 }
 
-/** The manifest variant an installed model came from: same region, and same hardware variant when it is still published. */
-export function variantForModel(
-  model: InstalledModel,
-  manifest: ModelManifest | undefined,
-): ManifestVariant | undefined {
-  const inRegion = manifest?.variants.filter((v) => v.region === model.region) ?? [];
-  return inRegion.find((v) => v.id === model.variant) ?? inRegion.at(0);
-}
-
 /**
  * Whether birda publishes a newer build of the file a model was installed from.
  * Builds count up per file; the entry's own build stands in for a variant that
  * states none. A missing build on either side means no known update.
  */
 export function hasUpdate(model: InstalledModel, manifest: ModelManifest | undefined): boolean {
-  const latest = variantForModel(model, manifest)?.build ?? manifest?.build;
+  const latest = variantFor(model, manifest)?.build ?? manifest?.build;
   return latest !== undefined && model.installed_build !== undefined && latest > model.installed_build;
 }

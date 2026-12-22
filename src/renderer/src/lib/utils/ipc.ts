@@ -3,7 +3,6 @@ import type {
   CudaDownloadFinished,
   ModelInstallFinished,
   ModelInstallRequest,
-  RegionLookup,
   AnalysisResult,
   AnalysisStatus,
   Annotation,
@@ -159,9 +158,9 @@ export function getModelManifest(id: string): Promise<ModelManifest> {
   return window.birda.invoke('birda:models-manifest', id) as Promise<ModelManifest>;
 }
 
-/** Regions of a model that cover a point, best first, by birda's own rule. */
-export function lookUpRegion(id: string, lat: number, lon: number): Promise<RegionLookup> {
-  return window.birda.invoke('birda:models-region-lookup', id, lat, lon) as Promise<RegionLookup>;
+/** Slugs of the regions of a model that cover a point, best first, by birda's own rule. None means the global model. */
+export function lookUpRegions(id: string, lat: number, lon: number): Promise<string[]> {
+  return window.birda.invoke('birda:models-region-lookup', id, lat, lon) as Promise<string[]>;
 }
 
 /** The text of a document in a model's manifest, by its sha256. */
@@ -169,8 +168,9 @@ export function getModelDocument(id: string, sha256: string): Promise<string> {
   return window.birda.invoke('birda:models-document', id, sha256) as Promise<string>;
 }
 
-export function installModel(opts: ModelInstallRequest): Promise<ModelInstalledResult> {
-  return window.birda.invoke('birda:models-install', opts) as Promise<ModelInstalledResult>;
+/** Installs a model. agreedDocuments holds the keys (see agreementKeys) of the documents the user agreed to. */
+export function installModel(request: ModelInstallRequest, agreedDocuments: string[]): Promise<ModelInstalledResult> {
+  return window.birda.invoke('birda:models-install', request, agreedDocuments) as Promise<ModelInstalledResult>;
 }
 
 /** The model install in flight, if any, whichever window started it. */

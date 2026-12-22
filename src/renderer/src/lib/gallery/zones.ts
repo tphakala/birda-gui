@@ -14,16 +14,15 @@ export interface RegionShape {
   bboxes: BoundingBox[];
 }
 
-/** The part of the world where birda picks one region over every other. */
-export interface Zone {
-  region: string;
+/** A region with the part of the world where birda picks it over every other. */
+export type Zone<T extends RegionShape = RegionShape> = T & {
   /** Convex counterclockwise rings that touch but never overlap, within the zone and between zones. */
   area: Position[][];
   /** The zone's outer edge as separate segments. */
   outline: [Position, Position][];
   /** A point inside the zone to put the region's name at. */
   label: Position;
-}
+};
 
 type Vector = [number, number, number];
 
@@ -76,9 +75,8 @@ function shareCell(rivals: RegionShape[], cell: Position[], give: (region: strin
     r.centroid ? [{ region: r.region, at: toVector(r.centroid.lon, r.centroid.lat) }] : [],
   );
   // birda sorts a region without a centroid after those with one, and equal distances by slug.
-  const slugs = rivals.map((r) => r.region).sort();
   if (located.length === 0) {
-    give(slugs[0], cell);
+    give(rivals.map((r) => r.region).sort()[0], cell);
     return;
   }
   const contenders = located.filter(
@@ -208,7 +206,7 @@ function cellsOf<T extends { bboxes: BoundingBox[] }>(shapes: T[]): { cell: Posi
  * whole kilometers, which moves a border by at most about that much; ask birda
  * for the pick at a point. A region that is never picked has no zone.
  */
-export function buildZones(regions: RegionShape[]): Zone[] {
+export function buildZones<T extends RegionShape>(regions: T[]): Zone<T>[] {
   const areas = new Map<string, Position[][]>();
   const give = (region: string, ring: Position[]): void => {
     const area = areas.get(region);
@@ -227,7 +225,7 @@ export function buildZones(regions: RegionShape[]): Zone[] {
     const area = areas.get(shape.region);
     if (!area) return [];
     const outline = outlineOf(area);
-    return [{ region: shape.region, area, outline, label: labelPoint(shape, area, outline) }];
+    return [{ ...shape, area, outline, label: labelPoint(shape, area, outline) }];
   });
 }
 

@@ -9,7 +9,7 @@ import {
   cancelInstall,
   getDocument,
   getInstallStatus,
-  lookUpRegion,
+  lookUpRegions,
   ModelInstallBusyError,
   ModelInstallCancelledError,
   ModelInstallFailedError,
@@ -50,7 +50,7 @@ export function registerModelHandlers(): void {
     if (typeof lat !== 'number' || typeof lon !== 'number' || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) {
       throw new Error('Invalid coordinates');
     }
-    return lookUpRegion(id, lat, lon);
+    return lookUpRegions(id, lat, lon);
   });
 
   ipcMain.handle('birda:models-document', async (_event, id: unknown, sha256: unknown) => {
@@ -59,7 +59,7 @@ export function registerModelHandlers(): void {
     return getDocument(id, sha256);
   });
 
-  ipcMain.handle('birda:models-install', async (_event, opts: ModelInstallRequest) => {
+  ipcMain.handle('birda:models-install', async (_event, opts: ModelInstallRequest, agreedDocuments: unknown = []) => {
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- renderer input is untrusted
     if (typeof opts !== 'object' || opts === null || typeof opts.id !== 'string' || !SAFE_ID.test(opts.id)) {
       throw new Error('Invalid model install options');
@@ -69,7 +69,6 @@ export function registerModelHandlers(): void {
         throw new Error('Invalid model install options');
       }
     }
-    const agreedDocuments: unknown = opts.agreedDocuments ?? [];
     if (!Array.isArray(agreedDocuments) || !agreedDocuments.every((doc) => typeof doc === 'string')) {
       throw new Error('Invalid model install options');
     }
@@ -84,7 +83,7 @@ export function registerModelHandlers(): void {
       } satisfies ModelInstallFinished);
     };
     try {
-      const result = await installModel({ ...request, agreedDocuments }, (progress) => {
+      const result = await installModel(request, agreedDocuments, (progress) => {
         sendToWindows('birda:models-install-progress', progress);
       });
       finished('installed');

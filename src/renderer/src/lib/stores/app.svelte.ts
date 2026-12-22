@@ -1,3 +1,4 @@
+import { MediaQuery } from 'svelte/reactivity';
 import { checkBirda, getCatalogStats } from '$lib/utils/ipc';
 import { latestRequest } from '$lib/utils/latest';
 import { tabSwitch, type Tab } from '$lib/utils/navigation';
@@ -25,8 +26,6 @@ interface AppState {
   lastSourceFile: string | null;
   selectedRunId: number | null;
   theme: 'system' | 'light' | 'dark';
-  /** Whether the dark theme is showing, for code that cannot use the theme's CSS variables. */
-  isDark: boolean;
   settingsHasUnsavedChanges: boolean;
   /** A tab the user asked for while Settings has unsaved changes; the sidebar asks before leaving. */
   pendingTab: Tab | null;
@@ -63,7 +62,6 @@ export const appState = $state<AppState>({
   lastSourceFile: null,
   selectedRunId: null,
   theme: 'system',
-  isDark: false,
   settingsHasUnsavedChanges: false,
   pendingTab: null,
   listFilterRequest: null,
@@ -71,6 +69,11 @@ export const appState = $state<AppState>({
   speciesListsVersion: 0,
   joinedSettings: null,
 });
+
+const prefersDark = new MediaQuery('prefers-color-scheme: dark');
+
+/** Whether the dark theme is showing, for code that cannot use the theme's CSS variables. */
+export const isDark = (): boolean => appState.theme === 'dark' || (appState.theme === 'system' && prefersDark.current);
 
 /** The catalog's runs changed: views that show runs reload, and so do the status bar counts. */
 export function catalogChanged(): void {

@@ -63,21 +63,20 @@ const channels = (hex: string): number[] => [1, 3, 5].map((at) => parseInt(hex.s
 
 /**
  * An feColorMatrix that redraws the publisher's coverage images in the map's
- * colors. Four colors fix a linear map of RGB exactly, and blended edges stay
+ * colors. Four colors fix an affine map of RGB exactly, and blended edges stay
  * blends of the same two colors.
  */
 export function coverageColorMatrix(colors: MapColors): string {
   // Solves [r g b 1] * M = target for the four colors by Gauss-Jordan elimination.
+  // The published colors are fixed and give no zero pivot.
   const targets = [colors.water, colors.land, colors.covered, colors.zone].map(channels);
   const rows = PUBLISHED.map((color, i) => [...channels(color), 1, ...targets[i]]);
   for (let pivot = 0; pivot < 4; pivot++) {
-    const best = rows.slice(pivot).reduce((a, b) => (Math.abs(b[pivot]) > Math.abs(a[pivot]) ? b : a));
-    rows.splice(rows.indexOf(best), 1);
-    rows.splice(pivot, 0, best);
+    const lead = rows[pivot];
     for (const row of rows) {
-      if (row === best) continue;
-      const factor = row[pivot] / best[pivot];
-      best.forEach((value, i) => (row[i] -= factor * value));
+      if (row === lead) continue;
+      const factor = row[pivot] / lead[pivot];
+      lead.forEach((value, i) => (row[i] -= factor * value));
     }
   }
   const output = [4, 5, 6].map((channel) => {

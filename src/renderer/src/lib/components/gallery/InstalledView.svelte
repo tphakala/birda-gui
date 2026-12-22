@@ -1,12 +1,11 @@
 <script lang="ts">
   import CoverageMap from './CoverageMap.svelte';
+  import FamilyLogo from './FamilyLogo.svelte';
   import ModelActions from './ModelActions.svelte';
   import { Cpu } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { formatFileSize, formatNumber } from '$lib/utils/format';
-  import { familyLogo } from '$lib/gallery/logos';
-  import { familyOf, replacedFamily, variantForModel } from '$lib/gallery/logic';
-  import { browseModels, galleryStore, manifestOf, modelTitle } from '$lib/stores/gallery.svelte';
+  import { familyOf, replacedFamily, variantFor } from '$lib/gallery/logic';
+  import { browseModels, galleryStore, modelTitle, variantFacts } from '$lib/stores/gallery.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
   import type { InstalledModel, ManifestVariant } from '$shared/types';
 
@@ -20,11 +19,9 @@
   );
 
   function facts(model: InstalledModel, variant: ManifestVariant | undefined): string {
-    const parts = [
-      variant?.classes !== undefined && m.gallery_speciesCount({ count: formatNumber(variant.classes) }),
-      variant?.size_bytes !== undefined && formatFileSize(variant.size_bytes),
-      model.installed_version !== undefined && m.gallery_version({ version: model.installed_version }),
-    ].filter((part) => part !== false);
+    const version =
+      model.installed_version === undefined ? [] : [m.gallery_version({ version: model.installed_version })];
+    const parts = [...variantFacts(variant), ...version];
     // Nothing is known about a model that was added from a file, so show which file.
     return parts.length > 0 ? parts.join(' · ') : (model.path ?? '');
   }
@@ -49,9 +46,8 @@
     <p class="text-base-content/65 text-sm">{m.gallery_installed_intro()}</p>
     <ul class="border-base-300 rounded-box divide-base-300 divide-y border">
       {#each models as model (model.id)}
-        {@const manifest = manifestOf(familyOf(model))}
-        {@const variant = variantForModel(model, manifest)}
-        {@const logo = familyLogo(familyOf(model))}
+        {@const manifest = galleryStore.manifests[familyOf(model)]}
+        {@const variant = variantFor(model, manifest)}
         {@const replaced = replacedFamily(model)}
         <li class="flex items-center gap-4 px-4 py-3">
           <span class="thumb">
@@ -61,10 +57,8 @@
                 region={variant.region}
                 regionName={variant.region_name ?? variant.region}
               />
-            {:else if logo}
-              <img src={logo} alt="" class="rounded-field size-11" />
             {:else}
-              <Cpu size={24} class="opacity-60" />
+              <FamilyLogo id={familyOf(model)} class="size-11" />
             {/if}
           </span>
           <div class="min-w-0 flex-1">
@@ -81,7 +75,7 @@
                     browseModels(replaced.by);
                   }}
                 >
-                  {m.gallery_replaced_browse()}
+                  {m.gallery_replaced_browse({ model: galleryStore.manifests[replaced.by]?.name ?? replaced.by })}
                 </button>
               </p>
             {/if}
@@ -99,9 +93,5 @@
     flex: none;
     place-items: center;
     width: 4rem;
-  }
-
-  .thumb :global(.coverage) {
-    width: 100%;
   }
 </style>

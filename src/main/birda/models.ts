@@ -1,6 +1,7 @@
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
-import { documentKey, requiredDocuments } from '$shared/model-terms';
+import { describeBirdaFailure } from '$shared/birda-error';
+import { agreementKeys } from '$shared/model-terms';
 import { execBirda } from './exec';
 import { birdaChildEnv, findBirda, superviseChild, type SupervisedChild } from './runner';
 import { classifyExit } from './process-exit';
@@ -14,7 +15,6 @@ import type {
   ModelManifest,
   ModelInstallProgress,
   ModelInstallRequest,
-  RegionLookup,
 } from '$shared/types';
 
 interface BirdaJsonEnvelope {
@@ -107,10 +107,7 @@ export class ModelInstallFailedError extends Error {
   }
 }
 
-/**
- * Why birda ended an install: the error event it printed on stdout, or else the
- * last "error:" line on stderr with the innermost "caused by:" after it.
- */
+/** Why birda ended an install: the error event it printed on stdout, or else what its last stderr lines say. */
 export function installFailure(
   stdout: string,
   stderrLines: string[],
@@ -129,12 +126,9 @@ export function installFailure(
       // Not an event
     }
   }
-  const at = stderrLines.findLastIndex((line) => line.startsWith('error: '));
-  if (at === -1) return new ModelInstallFailedError(`birda exited with code ${exitCode ?? 'unknown'}`);
-  const [error, ...rest] = stderrLines.slice(at);
-  const cause = rest.findLast((line) => line.startsWith('caused by: '));
-  const message = error.slice('error: '.length);
-  return new ModelInstallFailedError(cause ? `${message}: ${cause.slice('caused by: '.length)}` : message);
+  // The first line is what describeBirdaFailure falls back to.
+  const output = [`birda exited with code ${exitCode ?? 'unknown'}`, ...stderrLines].join('\n');
+  return new ModelInstallFailedError(describeBirdaFailure(output).headline);
 }
 
 /**
@@ -144,8 +138,8 @@ export function installFailure(
  * the documents.
  */
 async function agreedToAll(id: string, agreed: string[]): Promise<boolean> {
-  const required = requiredDocuments((await getManifest(id)).documents);
-  return required.length > 0 && required.every((doc) => agreed.includes(documentKey(doc)));
+  const required = agreementKeys((await getManifest(id)).documents);
+  return required.length > 0 && required.every((key) => agreed.includes(key));
 }
 
 /** The install in flight, for a window that did not start it. */
@@ -153,8 +147,10 @@ export function getInstallStatus(): ModelInstallRequest | null {
   return currentRequest;
 }
 
+/** Installs a model. agreedDocuments holds the keys (see agreementKeys) of the documents the user agreed to. */
 export async function installModel(
   opts: ModelInstallRequest,
+  agreedDocuments: string[] = [],
   onProgress?: (progress: ModelInstallProgress) => void,
 ): Promise<ModelInstalledResult> {
   // The slot and cancel state are released in the finally when this operation
@@ -177,7 +173,7 @@ export async function installModel(
     if (cancelRequested()) {
       throw new ModelInstallCancelledError();
     }
-    const assumeYes = opts.agreedDocuments?.length ? await agreedToAll(opts.id, opts.agreedDocuments) : false;
+    const assumeYes = agreedDocuments.length > 0 && (await agreedToAll(opts.id, agreedDocuments));
     if (cancelRequested()) {
       throw new ModelInstallCancelledError();
     }
@@ -291,22 +287,12 @@ export async function getManifest(id: string): Promise<ModelManifest> {
   return manifest;
 }
 
-/** Every region of a model that covers a point, best first, by birda's own rule. */
-export async function lookUpRegion(id: string, lat: number, lon: number): Promise<RegionLookup> {
-  const envelope = await runBirdaJson([
-    '--output-mode',
-    'json',
-    'models',
-    'regions',
-    id,
-    '--lat',
-    String(lat),
-    '--lon',
-    String(lon),
-  ]);
-  const { matches } = envelope.payload as Partial<RegionLookup>;
+/** Every region of a model that covers a point, best first, by birda's own rule. None means the global model. */
+export async function lookUpRegions(id: string, lat: number, lon: number): Promise<string[]> {
+  const args = ['--output-mode', 'json', 'models', 'regions', id, '--lat', String(lat), '--lon', String(lon)];
+  const { matches } = (await runBirdaJson(args)).payload as { matches?: { region: string }[] };
   if (!Array.isArray(matches)) throw new Error(`birda returned no region lookup for ${id}`);
-  return { matches };
+  return matches.map((match) => match.region);
 }
 
 const DOCUMENT_MAX_BYTES = 256 * 1024;

@@ -31,7 +31,7 @@ const {
   getInstallStatus,
   installFailure,
   installModel,
-  lookUpRegion,
+  lookUpRegions,
 } = await import('./models');
 
 const fakeBirda = createFakeBirda();
@@ -113,9 +113,9 @@ describe('installModel with documents to agree to', () => {
     { kind: 'acceptable_use', requires_agreement: true, url: 'https://x/AUP', sha256: 'current' },
   ];
   /** Installs with some agreed documents and returns the arguments birda was started with. */
-  async function argsWith(agreedDocuments: string[] | undefined): Promise<string[]> {
+  async function argsWith(agreedDocuments?: string[]): Promise<string[]> {
     const { spawn } = await import('child_process');
-    const install = installModel({ id: 'birdnet', region: 'nordic', agreedDocuments });
+    const install = installModel({ id: 'birdnet', region: 'nordic' }, agreedDocuments);
     const child = await spawnedChild();
     child.stdout.write(JSON.stringify({ payload: { id: 'birdnet-nordic' } }));
     child.exit(0);
@@ -138,7 +138,7 @@ describe('installModel with documents to agree to', () => {
   });
 
   it('leaves --yes out, and does not read the manifest, when nothing was agreed to', async () => {
-    expect(await argsWith(undefined)).not.toContain('--yes');
+    expect(await argsWith()).not.toContain('--yes');
     expect(birdaPrints).not.toHaveBeenCalled();
   });
 
@@ -147,9 +147,7 @@ describe('installModel with documents to agree to', () => {
       cancelInstall();
       return { manifest: { id: 'birdnet', variants: [], documents } };
     });
-    await expect(installModel({ id: 'birdnet', agreedDocuments: ['current'] })).rejects.toBeInstanceOf(
-      ModelInstallCancelledError,
-    );
+    await expect(installModel({ id: 'birdnet' }, ['current'])).rejects.toBeInstanceOf(ModelInstallCancelledError);
     expect(spawned.children).toHaveLength(0);
   });
 });
@@ -189,11 +187,11 @@ describe('installFailure', () => {
   });
 });
 
-describe('lookUpRegion', () => {
+describe('lookUpRegions', () => {
   it('asks birda for the point and returns its matches', async () => {
     const matches = [{ region: 'southern-cone' }, { region: 'andes' }];
     birdaPrints.mockReset().mockReturnValue({ result_type: 'region_lookup', region: 'southern-cone', matches });
-    await expect(lookUpRegion('birdnet', -33.9, -58.4)).resolves.toEqual({ matches });
+    await expect(lookUpRegions('birdnet', -33.9, -58.4)).resolves.toEqual(['southern-cone', 'andes']);
     expect(birdaPrints).toHaveBeenCalledWith([
       ...['--output-mode', 'json', 'models', 'regions', 'birdnet', '--lat', '-33.9', '--lon', '-58.4'],
     ]);
@@ -201,7 +199,7 @@ describe('lookUpRegion', () => {
 
   it('rejects an answer without matches', async () => {
     birdaPrints.mockReset().mockReturnValue({});
-    await expect(lookUpRegion('birdnet', 0, 0)).rejects.toThrow('no region lookup');
+    await expect(lookUpRegions('birdnet', 0, 0)).rejects.toThrow('no region lookup');
   });
 });
 

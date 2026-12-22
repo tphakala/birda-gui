@@ -60,6 +60,14 @@ describe('readDocument', () => {
     ]);
   });
 
+  it('keeps the order when a bullet follows a paragraph that follows a list', () => {
+    expect(readDocument('- a\n\ntext\n- b')).toEqual([
+      { kind: 'list', items: ['a'] },
+      { kind: 'paragraph', text: 'text' },
+      { kind: 'list', items: ['b'] },
+    ]);
+  });
+
   it('keeps fenced text exactly, even when the fence is never closed', () => {
     expect(readDocument('```\n  1. # Terms\n\n- x\n```\nafter')).toEqual([
       { kind: 'verbatim', text: '  1. # Terms\n\n- x' },

@@ -114,13 +114,23 @@
   border-radius: var(--radius-field);
 }
 
-/* Map popups follow the theme. maplibre-gl.css loads after this file (main.ts), so each selector adds .maplibregl-map to outrank it. */
+/* Map popups and credits follow the theme. maplibre-gl.css loads after this file (main.ts), so each selector adds .maplibregl-map to outrank it. */
 .maplibregl-map .maplibregl-popup-content {
   background: var(--color-base-100);
   color: var(--color-base-content);
 }
 
 .maplibregl-map .maplibregl-popup-close-button {
+  color: inherit;
+}
+
+.maplibregl-map .maplibregl-ctrl-attrib {
+  background: color-mix(in oklab, var(--color-base-100) 80%, transparent);
+  color: var(--color-base-content);
+  font-size: 0.625rem;
+}
+
+.maplibregl-map .maplibregl-ctrl-attrib a {
   color: inherit;
 }
 
