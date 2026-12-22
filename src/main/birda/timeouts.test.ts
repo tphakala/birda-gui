@@ -35,7 +35,7 @@ vi.mock('child_process', async (importOriginal) => ({
 }));
 
 const { execBirda } = await import('./exec');
-const { findBirda, setBirdaPath } = await import('./runner');
+const { findBirda, setBirdaPath, validateBirdaVersion } = await import('./runner');
 const { getManifest, removeModel } = await import('./models');
 
 let dir = '';
@@ -61,6 +61,12 @@ describe.skipIf(process.platform === 'win32')('birda command timeouts', () => {
   it('gives a plain birda command 30 s', async () => {
     await execBirda(['config', 'path']);
     expect(h.calls.map((c) => c.options.timeout)).toEqual([30_000]);
+  });
+
+  it('gives the version check 30 s too, since it can be the first start of a new birda', async () => {
+    // Without promisify's own form, the fake gives no { stdout }, so the check fails after it has started birda.
+    await validateBirdaVersion(birdaFile, '1.6.0').catch(() => undefined);
+    expect(h.calls.map((c) => [c.args, c.options.timeout])).toEqual([[['-V'], 30_000]]);
   });
 
   it('passes an explicit timeout through', async () => {

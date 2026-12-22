@@ -1,8 +1,5 @@
 import { execFile } from 'child_process';
-import { birdaChildEnv, findBirda } from './runner';
-
-/** How long a short birda command (config, model listing) may run before it is killed. */
-const BIRDA_COMMAND_TIMEOUT_MS = 30_000;
+import { BIRDA_COMMAND_TIMEOUT_MS, birdaChildEnv, findBirda } from './runner';
 
 /** Most stdout or stderr birda may print before execFile kills it. */
 const BIRDA_MAX_BUFFER_BYTES = 10 * 1024 * 1024;

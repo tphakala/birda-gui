@@ -17,6 +17,8 @@ const MAX_STDERR_LINES = 500;
 const MAX_STDERR_LINE_CHARS = 1000;
 /** How long the PATH lookup for birda may take. */
 const WHICH_TIMEOUT_MS = 5000;
+/** How long a short birda command (version, config, model listing) may run before it is killed. */
+export const BIRDA_COMMAND_TIMEOUT_MS = 30_000;
 
 function shortenLine(line: string): string {
   return line.length > MAX_STDERR_LINE_CHARS ? `${line.slice(0, MAX_STDERR_LINE_CHARS)}...` : line;
@@ -318,7 +320,8 @@ export async function findBirda(): Promise<string> {
  */
 async function getBirdaVersion(birdaPath: string): Promise<string> {
   try {
-    const { stdout, stderr } = await execFile(birdaPath, ['-V'], { timeout: 2000 });
+    // Not less than the others: this can be the first start of a new birda, which the system may check first.
+    const { stdout, stderr } = await execFile(birdaPath, ['-V'], { timeout: BIRDA_COMMAND_TIMEOUT_MS });
 
     // birda -V outputs: "birda 1.6.0", "Birda CLI v1.6.0" or similar
     // Case insensitive, allows optional 'v' prefix, flexible spacing

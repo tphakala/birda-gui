@@ -81,6 +81,7 @@ vi.mock('../db/detections', () => ({
 }));
 vi.mock('../db/audio-files', () => ({ createAudioFile: vi.fn(() => 1), deleteAudioFile: vi.fn() }));
 vi.mock('../settings/store', () => ({ settingsStore: h.settings }));
+vi.mock('./installed-models', () => ({ retryInstalledModels: vi.fn(() => Promise.resolve()) }));
 vi.mock('./files', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./files')>()),
   getAudioMetadata: vi.fn(() => Promise.resolve({ durationSec: 1, sampleRate: 48000, channels: 1, audiomoth: null })),
@@ -88,6 +89,7 @@ vi.mock('./files', async (importOriginal) => ({
 
 const { activeRunId, isAnalysisActive, registerAnalysisHandlers, stopAnalysisForQuit } = await import('./analysis');
 const { runAnalysis } = await import('../birda/runner');
+const { retryInstalledModels } = await import('./installed-models');
 const { createRun, finishRun, setRunRangeFilterNote } = await import('../db/runs');
 const { createLocation, findLocationByCoords } = await import('../db/locations');
 const { createAudioFile, deleteAudioFile } = await import('../db/audio-files');
@@ -198,6 +200,18 @@ describe('birda:analyze', () => {
     expect(createRun).not.toHaveBeenCalled();
     expect(runAnalysis).not.toHaveBeenCalled();
     expect(status()).toEqual({ state: 'idle' });
+  });
+
+  it('makes up for a list of models birda did not give, once an analysis has shown that it works', async () => {
+    const failing = analyze();
+    (await started()).reject(new Error('birda exited with code 2'));
+    await expect(failing).rejects.toThrow('birda exited with code 2');
+    expect(retryInstalledModels).not.toHaveBeenCalled();
+
+    const run = analyze();
+    (await started(2)).resolve();
+    await run;
+    expect(retryInstalledModels).toHaveBeenCalledTimes(1);
   });
 
   it('records a birda failure, reports it and releases the lock', async () => {

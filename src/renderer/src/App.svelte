@@ -34,6 +34,7 @@
     onAnalysisProgress,
     onAnalysisStatusChanged,
     onLog,
+    onModelsChanged,
     onSetupWizard,
     onShowLicenses,
   } from '$lib/utils/ipc';
@@ -306,6 +307,9 @@
       }),
       onAnalysisStatusChanged(applyAnalysisStatus),
       followModelInstalls(),
+      onModelsChanged(() => {
+        appState.namesVersion++;
+      }),
       onLog((entry) => {
         const { level, source, message } = entry as { level: LogEntry['level']; source: string; message: string };
         addLog(level, source, message);

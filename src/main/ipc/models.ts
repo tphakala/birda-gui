@@ -16,6 +16,7 @@ import {
 } from '../birda/models';
 import { registerCoverageImages } from '../birda/coverageCache';
 import { sendToWindows } from './broadcast';
+import { refreshInstalledModels, retryInstalledModels } from './installed-models';
 import type { ModelInstallFinished, ModelInstallRequest } from '$shared/types';
 import { setDefaultModel } from '../birda/config';
 
@@ -30,7 +31,9 @@ function assertModelId(id: unknown): asserts id is string {
 
 export function registerModelHandlers(): void {
   ipcMain.handle('birda:models-list', async () => {
-    return listModels();
+    const models = await listModels();
+    void retryInstalledModels();
+    return models;
   });
 
   ipcMain.handle('birda:models-available', async () => {
@@ -81,6 +84,8 @@ export function registerModelHandlers(): void {
         error,
         errorCode,
       } satisfies ModelInstallFinished);
+      // However it ended: a Stop can come after birda has added the model.
+      void refreshInstalledModels();
     };
     try {
       const result = await installModel(request, agreedDocuments, (progress) => {
@@ -112,10 +117,16 @@ export function registerModelHandlers(): void {
   });
 
   ipcMain.handle('birda:models-set-default', async (_event, modelId: string) => {
-    return setDefaultModel(modelId);
+    await setDefaultModel(modelId);
+    await refreshInstalledModels();
   });
 
   ipcMain.handle('birda:models-remove', async (_event, modelId: string) => {
-    return removeModel(modelId);
+    try {
+      return await removeModel(modelId);
+    } finally {
+      // Also after a failure: birda drops the model from its configuration before it deletes the files.
+      await refreshInstalledModels();
+    }
   });
 }

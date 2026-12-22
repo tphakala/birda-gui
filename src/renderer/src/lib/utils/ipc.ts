@@ -317,6 +317,17 @@ export function resolveAllLabels(scientificNames: string[]): Promise<Record<stri
   return window.birda.invoke('labels:resolve-all', scientificNames) as Promise<Record<string, string>>;
 }
 
+/**
+ * The installed models were listed again and the species names loaded with them,
+ * at start and after anything that can change either. Returns a function that
+ * removes this listener.
+ */
+export function onModelsChanged(callback: (models: InstalledModel[]) => void): () => void {
+  return window.birda.on('birda:models-changed', (models) => {
+    callback(models as InstalledModel[]);
+  });
+}
+
 // Model install progress
 /** Returns a function that removes this listener. */
 export function onModelInstallProgress(callback: (progress: ModelInstallProgress) => void): () => void {

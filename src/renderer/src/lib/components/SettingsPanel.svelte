@@ -39,6 +39,7 @@
     getCudaDownloadSize,
     onCudaDownloadProgress,
     onCudaDownloadFinished,
+    onModelsChanged,
   } from '$lib/utils/ipc';
   import { formatFileSize } from '$lib/utils/format';
   import { latestRequest } from '$lib/utils/latest';
@@ -59,6 +60,7 @@
   import * as m from '$paraglide/messages';
   import { setLocale, isLocale } from '$paraglide/runtime';
   import { LANGUAGES } from '$lib/i18n/languages';
+  import { speciesLanguages } from '$lib/i18n/species-language';
 
   // --- UI language options from central registry ---
   const uiLanguages = LANGUAGES;
@@ -116,6 +118,8 @@
   let birdaConfig = $state<BirdaConfigPayload | null>(null);
   const configEntries = $derived(birdaConfig ? flattenConfig(birdaConfig.config) : []);
   let availableLanguages = $state<{ code: string; name: string }[]>([]);
+  // The saved language can be one the default model does not have.
+  const speciesLanguage = $derived(speciesLanguages(availableLanguages, settings.species_language));
   let savedSettings = $state<AppSettings | null>(null);
   let saving = $state(false);
   let saved = $state(false);
@@ -160,7 +164,7 @@
   // for as long as this panel is mounted.
   // Counts cuda:download-finished events, to tell a refused download from one that ended.
   let cudaFinishedCount = 0;
-  const offCudaListeners = [
+  const offListeners = [
     onCudaDownloadProgress((progress) => {
       // Progress goes to every window, so this also follows a download another window started.
       cudaDownloading = true;
@@ -173,6 +177,8 @@
       if (finished.outcome === 'failed') cudaError = finished.error ?? '';
       void refreshCudaStatus();
     }),
+    // Another default model can have other languages.
+    onModelsChanged(() => void loadLanguages()),
   ];
 
   $effect(() => {
@@ -216,6 +222,14 @@
     }
   }
 
+  const languagesRequest = latestRequest();
+
+  async function loadLanguages(): Promise<void> {
+    const isLatest = languagesRequest();
+    const languages = await getAvailableLanguages();
+    if (isLatest()) availableLanguages = languages;
+  }
+
   /** Gates loadBirdaDetails so a load for an earlier birda path cannot overwrite a later one's. */
   const detailsRequest = latestRequest();
 
@@ -236,7 +250,7 @@
     }
     const [config, languages, gpu] = await Promise.allSettled([
       getBirdaConfig(),
-      getAvailableLanguages(),
+      loadLanguages(),
       detectGpuProviders(),
     ]);
     // Config and providers belong to the birda that was checked; a newer load for another path replaces them
@@ -244,7 +258,6 @@
       birdaConfig = config.status === 'fulfilled' ? config.value : null;
       gpuCapabilities = gpu.status === 'fulfilled' ? gpu.value : null;
     }
-    availableLanguages = languages.status === 'fulfilled' ? languages.value : [];
     const failed = [config, languages].find((r) => r.status === 'rejected');
     if (!failed) return null;
     const reason: unknown = failed.reason;
@@ -468,7 +481,7 @@
     if (savedTimer) clearTimeout(savedTimer);
     if (optimizeTimer) clearTimeout(optimizeTimer);
     if (vacuumTimer) clearTimeout(vacuumTimer);
-    for (const off of offCudaListeners) off();
+    for (const off of offListeners) off();
     appState.settingsHasUnsavedChanges = false;
   });
 </script>
@@ -746,7 +759,10 @@
             {#if availableLanguages.length > 0}
               <label class="block">
                 <span class="text-base-content/70 text-sm font-medium">{m.settings_general_speciesLanguage()}</span>
-                <select bind:value={settings.species_language} class="select select-bordered mt-1 w-full">
+                <select
+                  bind:value={() => speciesLanguage.selected, (code: string) => (settings.species_language = code)}
+                  class="select select-bordered mt-1 w-full"
+                >
                   {#each availableLanguages as lang (lang.code)}
                     <option value={lang.code}>{lang.name} ({lang.code})</option>
                   {/each}

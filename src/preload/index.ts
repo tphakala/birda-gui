@@ -75,6 +75,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
 const ALLOWED_RECEIVE_CHANNELS = new Set([
   'birda:analysis-progress',
   'birda:analysis-status-changed',
+  'birda:models-changed',
   'birda:models-install-progress',
   'birda:models-install-finished',
   'cuda:download-progress',

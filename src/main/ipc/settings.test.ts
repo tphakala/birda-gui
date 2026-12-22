@@ -20,8 +20,10 @@ vi.mock('../birda/runner', () => ({
   validateBirdaVersion: h.validateBirdaVersion,
 }));
 vi.mock('../birda/config', () => ({ getConfig: vi.fn(), getConfigPath: vi.fn() }));
-vi.mock('../birda/models', () => ({ listModels: vi.fn(() => Promise.resolve([])) }));
-vi.mock('../labels/label-service', () => ({ buildLabelsPath: vi.fn(), reloadLabels: vi.fn() }));
+vi.mock('./installed-models', () => ({
+  refreshInstalledModels: vi.fn(() => Promise.resolve()),
+  retryInstalledModels: vi.fn(() => Promise.resolve()),
+}));
 vi.mock('../settings/store', () => ({
   settingsStore: {
     get: vi.fn(() => Promise.resolve({ ...h.settings })),
@@ -32,6 +34,7 @@ vi.mock('../settings/store', () => ({
   },
 }));
 
+const { refreshInstalledModels, retryInstalledModels } = await import('./installed-models');
 const { registerSettingsHandlers } = await import('./settings');
 await registerSettingsHandlers();
 // Vitest clears mock calls between tests, so keep what startup did
@@ -72,5 +75,51 @@ describe('birda path settings', () => {
   it('clearing the birda path goes back to the bundled or PATH birda', async () => {
     await setSettings({ birda_path: '' });
     expect(h.setBirdaPath).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('species language', () => {
+  it.each(['fi', 'pt-BR', 'zh-Hant', ''])('accepts %j', async (species_language) => {
+    await expect(setSettings({ species_language })).resolves.toMatchObject({ species_language });
+  });
+
+  it.each(['x/../../secret', '..\\secret', '/secret'])(
+    'rejects %j, which would lead the name of a label file to another folder',
+    async (species_language) => {
+      await expect(setSettings({ species_language })).rejects.toThrow('species_language');
+      expect(h.settings.species_language).toBe('en');
+    },
+  );
+});
+
+describe('refreshing the installed models', () => {
+  it('follows a new species language and a new birda path, and nothing else', async () => {
+    await setSettings({ species_language: 'fi' });
+    expect(refreshInstalledModels).toHaveBeenCalledTimes(1);
+    await setSettings({ birda_path: '/other/birda' });
+    expect(refreshInstalledModels).toHaveBeenCalledTimes(2);
+    // The Settings page saves every setting, so most of them come back unchanged.
+    await setSettings({ species_language: 'fi', birda_path: '/other/birda', default_confidence: 0.3 });
+    expect(refreshInstalledModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks the birda at the new path', async () => {
+    vi.mocked(refreshInstalledModels).mockImplementationOnce(() => {
+      expect(h.setBirdaPath).toHaveBeenLastCalledWith('/other/birda');
+      return Promise.resolve();
+    });
+    await setSettings({ birda_path: '/other/birda' });
+    expect(refreshInstalledModels).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes up for a refresh birda did not answer, once a check finds a usable birda, also a cached one', async () => {
+    await setSettings({ birda_path: '/new/birda' });
+    h.findBirda.mockRejectedValueOnce(new Error('not found'));
+    await expect(check()).resolves.toMatchObject({ available: false });
+    expect(retryInstalledModels).not.toHaveBeenCalled();
+    await expect(check()).resolves.toMatchObject({ available: true });
+    expect(retryInstalledModels).toHaveBeenCalledTimes(1);
+    await check();
+    expect(retryInstalledModels).toHaveBeenCalledTimes(2);
   });
 });

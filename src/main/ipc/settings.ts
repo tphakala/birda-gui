@@ -3,8 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { getConfig, getConfigPath } from '../birda/config';
 import { findBirda, setBirdaPath, validateBirdaVersion } from '../birda/runner';
-import { listModels } from '../birda/models';
-import { buildLabelsPath, reloadLabels } from '../labels/label-service';
+import { refreshInstalledModels, retryInstalledModels } from './installed-models';
 import { settingsStore } from '../settings/store';
 import { PartialSettingsSchema } from '../settings/schema';
 import type { AppSettings, BirdaCheckResponse } from '$shared/types';
@@ -28,9 +27,7 @@ export async function registerSettingsHandlers(): Promise<void> {
     // Validate untrusted input from renderer process; reject unknown properties
     const validated = PartialSettingsSchema.strict().parse(settings) as Partial<AppSettings>;
 
-    // Store the old language for comparison before atomic update
     const current = await settingsStore.get();
-    const oldSpeciesLanguage = current.species_language;
 
     // Atomic update through mutex-protected store
     const updated = await settingsStore.update(validated);
@@ -43,23 +40,13 @@ export async function registerSettingsHandlers(): Promise<void> {
       cachedVersionCheck = null;
     }
 
-    // Reload labels if species language changed
-    if (validated.species_language && validated.species_language !== oldSpeciesLanguage) {
-      try {
-        const models = await listModels();
-        const defaultModel = models.find((m) => m.is_default) ?? models[0];
-        if (defaultModel.labels_path) {
-          const labelsPath = buildLabelsPath(defaultModel.labels_path, updated.species_language);
-          await reloadLabels(labelsPath);
-        }
-      } catch (err) {
-        console.error('[labels] Failed to reload labels:', err);
-      }
+    if (updated.birda_path !== current.birda_path || updated.species_language !== current.species_language) {
+      void refreshInstalledModels();
     }
     return updated;
   });
 
-  ipcMain.handle('app:check-birda', () => {
+  const checkBirda = (): Promise<BirdaCheckResponse> => {
     // Return cached result if available
     if (cachedVersionCheck) {
       return cachedVersionCheck;
@@ -106,6 +93,12 @@ export async function registerSettingsHandlers(): Promise<void> {
     });
 
     return promise;
+  };
+
+  ipcMain.handle('app:check-birda', async () => {
+    const result = await checkBirda();
+    if (result.available) void retryInstalledModels();
+    return result;
   });
 
   ipcMain.handle('birda:config-show', async () => {

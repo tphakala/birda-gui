@@ -50,7 +50,7 @@ src/
       lib/
         components/   # Reusable UI components (PascalCase .svelte files)
         gallery/      # Framework-free model gallery logic (unit tested)
-        i18n/         # UI language list and detection
+        i18n/         # UI language list and detection, and the choice of species language
         stores/       # State management (.svelte.ts files using $state runes)
         utils/        # Helpers (ipc.ts wrappers, format.ts, shortcuts.ts) and framework-free UI logic (latest.ts, selection.ts, navigation.ts), unit tested
 shared/
@@ -153,7 +153,7 @@ Use daisyUI component classes + Tailwind utilities first. A component `<style>` 
 
 State stores are in `src/renderer/src/lib/stores/`:
 
-- `app.svelte.ts`: Global UI state (active tab, settings, selections). `catalogChanged()` bumps `runsVersion`, which views that show runs watch to reload, and refreshes the status bar counts. `isDark()` says whether the dark theme is showing, for code that cannot use the theme's CSS variables. `birdaStatus` holds the last birda CLI check and `refreshBirdaStatus()` redoes it (the status bar and Settings both read it). `speciesListsChanged()` bumps `speciesListsVersion` the same way for species lists. `requestTab()` opens a tab, or sets `pendingTab` so the sidebar asks first when Settings has unsaved changes. `listFilterRequest` is the one-shot request from the Species page for Detections to filter by a list
+- `app.svelte.ts`: Global UI state (active tab, settings, selections). `catalogChanged()` bumps `runsVersion`, which views that show runs watch to reload, and refreshes the status bar counts. `isDark()` says whether the dark theme is showing, for code that cannot use the theme's CSS variables. `birdaStatus` holds the last birda CLI check and `refreshBirdaStatus()` redoes it (the status bar and Settings both read it). `speciesListsChanged()` bumps `speciesListsVersion` the same way for species lists. `namesVersion` is bumped when the species' common names may have changed, which views that show them watch to reload. `requestTab()` opens a tab, or sets `pendingTab` so the sidebar asks first when Settings has unsaved changes. `listFilterRequest` is the one-shot request from the Species page for Detections to filter by a list
 - `analysis.svelte.ts`: Analysis progress tracking
 - `log.svelte.ts`: Application log entries
 - `map.svelte.ts`: Map view state
@@ -171,6 +171,8 @@ Electron IPC uses a **secure preload bridge** with allowlisted channels:
 1. **Preload** (`src/preload/index.ts`) exposes `window.birda.invoke()` and `window.birda.on()` with channel allowlists. `on()` returns a function that removes only that listener; there is no way to clear a whole channel.
 2. **Main handlers** (`src/main/ipc/`) register `ipcMain.handle()` for each channel. Events for the renderer go through `sendToWindows()` (`src/main/ipc/broadcast.ts`), so a reloaded or reopened window receives them too.
 3. **Renderer wrappers** (`src/renderer/src/lib/utils/ipc.ts`) provide typed async functions; every `on*` wrapper returns the unsubscribe function from `on()`.
+
+`refreshInstalledModels()` (`src/main/ipc/installed-models.ts`) runs at start. Call it after anything that can change the installed models, birda's default, which birda is used or the species language: it lists the models, loads the common names from the label file of the default model (else the first one), and sends the list as `birda:models-changed`. When birda did not answer the newest of these calls, `retryInstalledModels()` does it again; call it where birda has just shown that it works. The names are in the species language when the model has a label file for it, else in the model's own language.
 
 When adding a new IPC channel:
 
