@@ -19,7 +19,8 @@ export const PartialSettingsSchema = z
     default_execution_provider: z.string(),
     default_freq_max: z.number().int().positive(),
     default_spectrogram_height: z.number().int().positive(),
-    species_language: z.string(),
+    // A code such as pt-BR. It becomes part of a label file's name, so it holds nothing that could change the folder.
+    species_language: z.string().regex(/^[A-Za-z0-9-]*$/),
     ui_language: z.string(),
     filename_timezone: z
       .string()

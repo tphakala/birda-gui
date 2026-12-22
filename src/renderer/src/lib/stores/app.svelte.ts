@@ -35,6 +35,8 @@ interface AppState {
   runsVersion: number;
   /** Bumped whenever the species lists change (one is created, saved or deleted), so views that show lists reload them. */
   speciesListsVersion: number;
+  /** Bumped when the species' common names may have changed (another model or species language), so views that show them reload them. */
+  namesVersion: number;
   /** Settings of a running analysis this window joined; the analysis page takes them over once. */
   joinedSettings: RunningAnalysisSettings | null;
 }
@@ -67,6 +69,7 @@ export const appState = $state<AppState>({
   listFilterRequest: null,
   runsVersion: 0,
   speciesListsVersion: 0,
+  namesVersion: 0,
   joinedSettings: null,
 });
 

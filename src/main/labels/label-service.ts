@@ -10,7 +10,7 @@ export interface LabelProvider {
 
 let activeProvider: LabelProvider | null = null;
 
-function setLabelProvider(provider: LabelProvider): void {
+export function setLabelProvider(provider: LabelProvider): void {
   activeProvider = provider;
 }
 
@@ -22,7 +22,7 @@ export function resolveAll(scientificNames: string[]): Map<string, string> {
   return activeProvider?.resolveAll(scientificNames) ?? new Map<string, string>();
 }
 
-// --- Language reload ---
+// --- Loading ---
 
 /**
  * Build the labels file path for a given language.
@@ -30,7 +30,7 @@ export function resolveAll(scientificNames: string[]): Map<string, string> {
  * @param language The language code (e.g., "fi")
  * @returns The language-specific path, or the original labelsPath if it can't be derived
  */
-export function buildLabelsPath(labelsPath: string, language: string): string {
+function buildLabelsPath(labelsPath: string, language: string): string {
   const dir = path.dirname(labelsPath);
   const ext = path.extname(labelsPath);
   const basename = path.basename(labelsPath, ext);
@@ -56,12 +56,25 @@ export function buildLabelsPath(labelsPath: string, language: string): string {
   return path.join(dir, `${prefixStr}-${language}${ext}`);
 }
 
-/**
- * Reload the label provider with a new labels file.
- */
-export async function reloadLabels(labelsPath: string): Promise<void> {
+async function readLabels(labelsPath: string): Promise<LabelProvider> {
   const provider = new FileLabelProvider();
   await provider.load(labelsPath);
-  setLabelProvider(provider);
-  console.log(`[labels] Reloaded labels from ${labelsPath}`);
+  console.log(`[labels] Read ${labelsPath}`);
+  return provider;
+}
+
+/**
+ * Reads a model's species names in a language, or in the model's own when it has no label file for that one.
+ * @param labelsPath The model's own label file, as birda reports it
+ */
+export async function loadLabels(labelsPath: string, language: string): Promise<LabelProvider> {
+  const wanted = buildLabelsPath(labelsPath, language);
+  if (wanted !== labelsPath) {
+    try {
+      return await readLabels(wanted);
+    } catch (err) {
+      console.warn(`[labels] Could not read ${wanted}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return readLabels(labelsPath);
 }

@@ -17,16 +17,20 @@
     listModels,
     listAvailableModels,
     getAvailableLanguages,
+    getSettings,
     getSystemLocale,
   } from '$lib/utils/ipc';
   import type { InstalledModel, AvailableModel, BirdaCheckResponse } from '$shared/types';
   import { BIRDA_RELEASES_URL } from '$shared/constants';
   import { onMount, untrack } from 'svelte';
   import { modelInstall, reportInstallOutcomes } from '$lib/stores/modelInstall.svelte';
+  import { keepFocus } from '$lib/utils/dialog';
+  import { latestRequest } from '$lib/utils/latest';
   import * as m from '$paraglide/messages';
   import { LANGUAGES, getLanguage } from '$lib/i18n/languages';
   import { detectLanguage } from '$lib/i18n/detect';
-  import { isLocale, setLocale } from '$paraglide/runtime';
+  import { speciesLanguages } from '$lib/i18n/species-language';
+  import { getLocale, isLocale, setLocale } from '$paraglide/runtime';
 
   interface Props {
     oncomplete: () => void;
@@ -68,15 +72,9 @@
 
   async function browseBirdaPath() {
     const path = await openExecutableDialog();
-    if (path) {
-      birdaPath = path;
-      try {
-        await setSettings({ birda_path: path });
-        birdaStatus = await checkBirda();
-      } catch (e) {
-        birdaStatus = { available: false, error: (e as Error).message };
-      }
-    }
+    if (!path) return;
+    birdaPath = path;
+    await checkCli();
   }
 
   // --- Models ---
@@ -119,59 +117,56 @@
   );
 
   // --- UI Language ---
-  let selectedUiLanguage = $state('en');
+  // The language in use, which is the saved one.
+  let selectedUiLanguage = $state<string>(getLocale());
   let detectedLanguage = $state<string | null>(null);
 
   // --- Species Language ---
   let availableLanguages = $state<{ code: string; name: string }[]>([]);
-  let selectedLanguage = $state('en');
-  let languagesError = $state<string | null>(null);
+  let languagesLoading = $state(false);
+  // The saved language, or the one the user picked here.
+  let wantedLanguage = $state('en');
+  // Whether the wizard was opened again from the Help menu.
+  let reopened = false;
+  const language = $derived(speciesLanguages(availableLanguages, wantedLanguage));
+  const languagesRequest = latestRequest();
+
+  async function loadLanguages() {
+    const isLatest = languagesRequest();
+    languagesLoading = true;
+    const languages = await getAvailableLanguages().catch(() => []);
+    if (!isLatest()) return;
+    availableLanguages = languages;
+    languagesLoading = false;
+  }
 
   // --- Lifecycle ---
   onMount(async () => {
-    // Auto-detect system language for UI language step
+    const settings = await getSettings().catch(() => null);
+    if (settings?.species_language) wantedLanguage = settings.species_language;
+    reopened = settings?.setup_completed ?? false;
     try {
-      const systemLocale = await getSystemLocale();
-      detectedLanguage = detectLanguage(systemLocale);
-      selectedUiLanguage = detectedLanguage;
+      detectedLanguage = detectLanguage(await getSystemLocale());
+      // Opened again, the wizard keeps the language the user has chosen.
+      if (!reopened) selectedUiLanguage = detectedLanguage;
     } catch {
-      // Detection failed, use English default
-      selectedUiLanguage = 'en';
+      // Detection failed, keep the language in use
     }
 
     // Pre-fetch data for later steps
     await checkCli();
-    try {
-      await refreshModels();
-    } catch {
-      // birda may not be available yet
-    }
-    try {
-      availableLanguages = await getAvailableLanguages();
-    } catch {
-      // Will retry when step is reached
-    }
+    await refreshModels();
   });
 
-  // Entering the model or language step loads what it lists, if that is still missing. An answer
-  // can be empty, so the lists are read untracked: a new empty one must not run this again.
+  // Entering the model step loads the models if they are still missing, and the language step always loads its
+  // languages, since they are those of the model installed by then. An answer can be empty, so the lists are read
+  // untracked: a new empty one must not run this again.
   $effect(() => {
     const step = currentStep;
     if (!birdaStatus?.available) return;
     untrack(() => {
-      if (step === 'model' && availableModels.length === 0) {
-        void refreshModels();
-      }
-      if (step === 'language' && availableLanguages.length === 0) {
-        void getAvailableLanguages()
-          .then((langs) => {
-            availableLanguages = langs;
-            languagesError = null;
-          })
-          .catch((e: unknown) => {
-            languagesError = e instanceof Error ? e.message : String(e);
-          });
-      }
+      if (step === 'model' && availableModels.length === 0) void refreshModels();
+      if (step === 'language') void loadLanguages();
     });
   });
 
@@ -200,7 +195,8 @@
   async function handleFinish() {
     try {
       await setSettings({
-        species_language: selectedLanguage,
+        // Opened again, the wizard keeps a saved language the default model does not have, as Settings does.
+        species_language: reopened ? wantedLanguage : language.selected,
         setup_completed: true,
       });
     } catch {
@@ -211,7 +207,8 @@
 </script>
 
 <div class="bg-base-100 flex h-screen overflow-y-auto">
-  <div class="m-auto w-full max-w-2xl px-6 py-6">
+  <!-- Has the focus when the button that had it is gone with its step. -->
+  <div class="m-auto w-full max-w-2xl px-6 py-6 outline-none" tabindex="-1" {@attach keepFocus}>
     <!-- Step indicator -->
     <div class="mb-8 flex items-center justify-center gap-2">
       {#each steps as step, i (step)}
@@ -424,21 +421,16 @@
         <h2 class="text-xl font-bold">{m.wizard_language_title()}</h2>
         <p class="text-base-content/60 mt-1 text-sm">{m.wizard_language_subtitle()}</p>
 
-        {#if languagesError}
-          <div role="alert" class="alert alert-error mx-auto mt-4 max-w-sm">
-            <span class="text-sm">{languagesError}</span>
-          </div>
-        {/if}
-
         <div class="card bg-base-200 mx-auto mt-8 max-w-sm text-left">
           <div class="card-body p-6">
             <label class="block">
               <span class="text-base-content/70 text-sm font-medium">{m.settings_general_speciesLanguage()}</span>
-              <select bind:value={selectedLanguage} class="select select-bordered mt-2 w-full">
-                {#each availableLanguages as lang (lang.code)}
-                  <option value={lang.code}>{lang.name} ({lang.code})</option>
-                {:else}
-                  <option value="en">English (en)</option>
+              <select
+                bind:value={() => language.selected, (code: string) => (wantedLanguage = code)}
+                class="select select-bordered mt-2 w-full"
+              >
+                {#each language.choices as choice (choice.code)}
+                  <option value={choice.code}>{choice.name} ({choice.code})</option>
                 {/each}
               </select>
             </label>
@@ -450,7 +442,7 @@
             <ChevronLeft size={16} />
             {m.wizard_back()}
           </button>
-          <button onclick={handleFinish} class="btn btn-primary gap-1">
+          <button onclick={handleFinish} disabled={languagesLoading} class="btn btn-primary gap-1">
             {m.wizard_finish()}
             <CircleCheckBig size={16} />
           </button>

@@ -13,11 +13,9 @@ import { pathToFileURL } from 'url';
 import { registerHandlers } from './ipc/handlers';
 import { closeDbForShutdown, getDb } from './db/database';
 import { markStaleRunsAsFailed } from './db/runs';
-import { buildLabelsPath, reloadLabels } from './labels/label-service';
-import { listModels } from './birda/models';
 import { killAll as killAllBirdaProcesses } from './birda/runner';
 import { stopAnalysisForQuit } from './ipc/analysis';
-import { settingsStore } from './settings/store';
+import { refreshInstalledModels } from './ipc/installed-models';
 import { logFilePath, startMainLog } from './main-log';
 import { registerBirdaMapProtocol, registerBirdaMediaProtocol } from './media-protocol';
 import { reportCatalogOpenFailure } from './startup-dialog';
@@ -231,18 +229,8 @@ void app.whenReady().then(async () => {
     console.error('[startup] Failed to mark stale runs as failed:', err);
   }
 
-  // Initialize label service from default model's labels with saved language preference
-  try {
-    const models = await listModels();
-    const defaultModel = models.find((m) => m.is_default) ?? models[0];
-    if (defaultModel.labels_path) {
-      const language = (await settingsStore.get()).species_language || 'en';
-      const labelsPath = buildLabelsPath(defaultModel.labels_path, language);
-      await reloadLabels(labelsPath);
-    }
-  } catch (err) {
-    console.error('[labels] Failed to load label data:', err);
-  }
+  // Loads the species names. The window does not wait for birda: pages that show names reload when they arrive.
+  void refreshInstalledModels();
 
   createMenu();
   createWindow();

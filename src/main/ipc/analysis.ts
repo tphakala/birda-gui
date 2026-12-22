@@ -20,6 +20,7 @@ import { getAudioMetadata } from './files';
 import { createAudioFile, deleteAudioFile } from '../db/audio-files';
 import { settingsStore } from '../settings/store';
 import { sendToWindows } from './broadcast';
+import { retryInstalledModels } from './installed-models';
 import { clipRoots, isInside } from '../media-access';
 import type {
   AnalysisResult,
@@ -619,6 +620,7 @@ export function registerAnalysisHandlers(): void {
       sendAnalysisStatus();
       const result = await analyze(session, request);
       finished = result;
+      void retryInstalledModels();
       return result;
     } catch (err) {
       // A throw is reported as failed, even after a Stop. analyze has tried to

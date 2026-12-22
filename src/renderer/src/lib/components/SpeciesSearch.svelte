@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Search, X } from '@lucide/svelte';
-  import { tick } from 'svelte';
-  import { searchSpecies } from '$lib/utils/ipc';
+  import { tick, untrack } from 'svelte';
+  import { appState } from '$lib/stores/app.svelte';
+  import { resolveAllLabels, searchSpecies } from '$lib/utils/ipc';
   import { comboboxKey } from '$lib/utils/combobox';
   import { latestRequest } from '$lib/utils/latest';
   import type { EnrichedSpeciesSummary } from '$shared/types';
@@ -32,6 +33,26 @@
   let inputEl = $state<HTMLInputElement | null>(null);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   const beginSearch = latestRequest();
+  // Scientific name of the species the field shows; null once the user types or clears it.
+  let chosen: string | null = null;
+  // The user typed something to search for and has not chosen, cleared or dismissed it yet.
+  let typing = false;
+
+  // The field and the options show common names, which can change while the page stays mounted.
+  $effect(() => {
+    const _version = appState.namesVersion; // re-run when the names change
+    untrack(() => {
+      results = [];
+      closeList();
+      if (chosen !== null) void showName(chosen);
+      else if (typing) handleInput();
+    });
+  });
+
+  async function showName(scientificName: string) {
+    const names = await resolveAllLabels([scientificName]).catch(() => null);
+    if (names && chosen === scientificName) query = names[scientificName] ?? scientificName;
+  }
 
   /** Drop any pending or in-flight search so it cannot reopen the list. */
   function invalidateSearch() {
@@ -48,15 +69,18 @@
   /** Close the list for good: a search still pending must not bring it back. */
   function dismiss() {
     invalidateSearch();
+    typing = false;
     closeList();
   }
 
   function handleInput() {
     invalidateSearch();
+    chosen = null;
+    typing = query.trim() !== '';
     // Options of the previous query must not stay selectable while the next search runs
     results = [];
     closeList();
-    if (!query.trim()) {
+    if (!typing) {
       onclear();
       return;
     }
@@ -81,6 +105,8 @@
 
   function select(species: EnrichedSpeciesSummary) {
     invalidateSearch();
+    chosen = species.scientific_name;
+    typing = false;
     query = species.common_name;
     closeList();
     onselect(species);
@@ -88,6 +114,8 @@
 
   function clear() {
     invalidateSearch();
+    chosen = null;
+    typing = false;
     query = '';
     results = [];
     closeList();

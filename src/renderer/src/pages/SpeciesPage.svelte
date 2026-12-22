@@ -303,6 +303,14 @@
     return new Intl.DateTimeFormat(getLocale(), { month: 'short' }).format(new Date(2000, idx, 1));
   }
 
+  // Reload the open list when its species may have other common names.
+  $effect(() => {
+    const _version = appState.namesVersion; // re-run when the names change
+    untrack(() => {
+      if (selectedListId !== null) void loadEntries(selectedListId);
+    });
+  });
+
   // Load the lists on mount and whenever they change elsewhere (Clear Database).
   $effect(() => {
     const _version = appState.speciesListsVersion; // re-run when the lists change

@@ -178,9 +178,10 @@
 
   // Reload the run list whenever the catalog's runs change, and the shown
   // detections when the selected run survives (a Stop can discard its rows).
+  // New species names reload them the same way.
   // The first run of this effect is the initial load.
   $effect(() => {
-    const _version = appState.runsVersion; // re-run when the runs change
+    const _versions = [appState.runsVersion, appState.namesVersion]; // re-run when the runs or the names change
     untrack(() => {
       void onRunsChanged();
     });
@@ -224,6 +225,12 @@
         offset,
       });
       if (!isLatest()) return;
+      // Fewer rows than before, for example after new species names under a species filter: this page is past the last.
+      if (offset > 0 && result.detections.length === 0) {
+        offset = 0;
+        void loadRunDetections();
+        return;
+      }
       detections = result.detections;
       total = result.total;
     } catch {
