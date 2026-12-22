@@ -62,6 +62,16 @@ describe.skipIf(!posix)('execBirda', () => {
     );
   });
 
+  it('ends birda when its signal is aborted', async () => {
+    setBirdaPath(fakeBirda('hung', 'exec sleep 2'));
+    const controller = new AbortController();
+    const run = execBirda(['models', 'manifest'], { errorPrefix: 'Failed: ', signal: controller.signal });
+    setTimeout(() => {
+      controller.abort();
+    }, 50);
+    await expect(run).rejects.toThrow('Failed: The operation was aborted');
+  });
+
   it('reports an output limit, not a timeout, when birda prints more than the buffer allows', async () => {
     setBirdaPath(fakeBirda('chatty', 'head -c 11000000 /dev/zero'));
     const failure = await execBirda(['models', 'list'], { errorPrefix: 'Failed: ' }).then(

@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { describeBirdaFailure } from '$shared/birda-error';
 import { agreementKeys } from '$shared/model-terms';
 import { execBirda } from './exec';
-import { birdaChildEnv, findBirda, superviseChild, type SupervisedChild } from './runner';
+import { birdaChildEnv, findBirda, superviseChild } from './runner';
 import { classifyExit } from './process-exit';
 import { parseProgressLine } from './progress';
 import { fetchRemoteFile } from './remote-file';
@@ -27,11 +27,11 @@ interface BirdaJsonEnvelope {
 /** Removing with --purge and fetching a manifest can touch the disk or the network, so they get longer than the default. */
 const SLOW_COMMAND_TIMEOUT_MS = 120_000;
 
-async function runBirdaJson(args: string[], timeoutMs?: number): Promise<BirdaJsonEnvelope> {
-  const stdout = await execBirda(args, {
-    errorPrefix: 'birda command failed: ',
-    ...(timeoutMs !== undefined && { timeoutMs }),
-  });
+async function runBirdaJson(
+  args: string[],
+  options: { timeoutMs?: number; signal?: AbortSignal | undefined } = {},
+): Promise<BirdaJsonEnvelope> {
+  const stdout = await execBirda(args, { errorPrefix: 'birda command failed: ', ...options });
   try {
     return JSON.parse(stdout) as BirdaJsonEnvelope;
   } catch {
@@ -51,7 +51,7 @@ export async function listAvailable(): Promise<AvailableModel[]> {
   return payload.models ?? [];
 }
 
-// Set by cancelInstall for the install holding the slot, and read after the
+// Set by cancelInstall for the install holding the slot, and read after each
 // await in installModel and in the close handler. It is read through
 // cancelRequested(): TypeScript narrows a checked property across an await
 // just as it does a let.
@@ -61,18 +61,19 @@ const cancelState = { requested: false };
 // until it settles; the slot is taken before the first await, so a concurrent
 // call during findBirda() is refused.
 let currentRequest: ModelInstallRequest | null = null;
-// Its process, once spawned.
-let installProcess: SupervisedChild | null = null;
+// Ends the birda it is waiting for: the one reading the manifest, then the one installing.
+let stopBirda: (() => void) | null = null;
 
 /**
- * Stops the install holding the slot, if any, including one still locating
- * birda: SIGTERM, then SIGKILL if it does not exit. The install keeps its slot
- * until it settles. Returns true if an install holds the slot.
+ * Stops the install holding the slot, if any, also before birda has started to
+ * install. The installing process gets SIGTERM, then SIGKILL if it does not
+ * exit. The install keeps its slot until it settles. Returns true if an install
+ * holds the slot.
  */
 export function cancelInstall(): boolean {
   if (!currentRequest) return false;
   cancelState.requested = true;
-  installProcess?.stop();
+  stopBirda?.();
   return true;
 }
 
@@ -137,8 +138,8 @@ export function installFailure(
  * read again here instead of trusting that nothing changed since the user read
  * the documents.
  */
-async function agreedToAll(id: string, agreed: string[]): Promise<boolean> {
-  const required = agreementKeys((await getManifest(id)).documents);
+async function agreedToAll(id: string, agreed: string[], signal: AbortSignal): Promise<boolean> {
+  const required = agreementKeys((await getManifest(id, signal)).documents);
   return required.length > 0 && required.every((key) => agreed.includes(key));
 }
 
@@ -162,21 +163,23 @@ export async function installModel(
   cancelState.requested = false;
   try {
     let birdaPath: string;
+    let assumeYes = false;
     try {
       birdaPath = await findBirda();
+      if (agreedDocuments.length > 0 && !cancelRequested()) {
+        const read = new AbortController();
+        stopBirda = () => {
+          read.abort();
+        };
+        assumeYes = await agreedToAll(opts.id, agreedDocuments, read.signal);
+      }
     } catch (err) {
-      // A Stop while birda was being located is a cancel, even if locating it failed.
+      // After a Stop this is a cancel, whatever failed.
       if (cancelRequested()) throw new ModelInstallCancelledError();
       throw err;
     }
-    // A cancel that arrived while findBirda() was resolving must still stop the spawn.
-    if (cancelRequested()) {
-      throw new ModelInstallCancelledError();
-    }
-    const assumeYes = agreedDocuments.length > 0 && (await agreedToAll(opts.id, agreedDocuments));
-    if (cancelRequested()) {
-      throw new ModelInstallCancelledError();
-    }
+    // A Stop that arrived before the spawn must still prevent it.
+    if (cancelRequested()) throw new ModelInstallCancelledError();
     const args = ['--output-mode', 'json', ...(assumeYes ? ['--yes'] : []), 'models', 'install', opts.id];
     if (opts.region) args.push('--region', opts.region);
     if (opts.variant) args.push('--variant', opts.variant);
@@ -189,7 +192,7 @@ export async function installModel(
         env: birdaChildEnv(birdaPath),
       });
       const tracked = superviseChild(proc);
-      installProcess = tracked;
+      stopBirda = tracked.stop;
 
       let stdout = '';
       let stderrRemainder = '';
@@ -256,17 +259,16 @@ export async function installModel(
       });
     });
   } finally {
-    installProcess = null;
+    stopBirda = null;
     currentRequest = null;
     cancelState.requested = false;
   }
 }
 
 export async function removeModel(name: string): Promise<ModelRemovedResult> {
-  const envelope = await runBirdaJson(
-    ['--output-mode', 'json', 'models', 'remove', name, '--purge'],
-    SLOW_COMMAND_TIMEOUT_MS,
-  );
+  const envelope = await runBirdaJson(['--output-mode', 'json', 'models', 'remove', name, '--purge'], {
+    timeoutMs: SLOW_COMMAND_TIMEOUT_MS,
+  });
   return envelope.payload as unknown as ModelRemovedResult;
 }
 
@@ -275,8 +277,11 @@ export async function modelInfo(name: string): Promise<unknown> {
   return envelope.payload;
 }
 
-export async function getManifest(id: string): Promise<ModelManifest> {
-  const envelope = await runBirdaJson(['--output-mode', 'json', 'models', 'manifest', id], SLOW_COMMAND_TIMEOUT_MS);
+export async function getManifest(id: string, signal?: AbortSignal): Promise<ModelManifest> {
+  const envelope = await runBirdaJson(['--output-mode', 'json', 'models', 'manifest', id], {
+    timeoutMs: SLOW_COMMAND_TIMEOUT_MS,
+    signal,
+  });
   const payload = envelope.payload as { manifest?: ModelManifest } | null | undefined;
   const manifest = payload?.manifest;
   // Guard against an older/other birda whose payload lacks a usable manifest, so

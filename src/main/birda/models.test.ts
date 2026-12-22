@@ -23,6 +23,7 @@ vi.mock('./exec', () => ({
 const fetchRemoteFile = vi.hoisted(() => vi.fn<(url: string) => Promise<Buffer>>());
 vi.mock('./remote-file', () => ({ fetchRemoteFile }));
 
+const { execBirda } = await import('./exec');
 const { CANCEL_KILL_TIMEOUT_MS, setBirdaPath } = await import('./runner');
 const {
   ModelInstallCancelledError,
@@ -148,6 +149,23 @@ describe('installModel with documents to agree to', () => {
       return { manifest: { id: 'birdnet', variants: [], documents } };
     });
     await expect(installModel({ id: 'birdnet' }, ['current'])).rejects.toBeInstanceOf(ModelInstallCancelledError);
+    expect(spawned.children).toHaveLength(0);
+  });
+
+  it('ends the manifest read on Stop and reports a cancel', async () => {
+    // A birda that hangs until execBirda is told to end it.
+    vi.mocked(execBirda).mockImplementationOnce(
+      (_args, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('The operation was aborted'));
+          });
+          setImmediate(cancelInstall);
+        }),
+    );
+    const install = installModel({ id: 'birdnet' }, ['current']).catch((e: unknown) => e);
+    const waiting = new Promise((resolve) => setTimeout(resolve, 500, 'still reading the manifest'));
+    expect(await Promise.race([install, waiting])).toBeInstanceOf(ModelInstallCancelledError);
     expect(spawned.children).toHaveLength(0);
   });
 });
