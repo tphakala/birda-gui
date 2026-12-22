@@ -378,6 +378,9 @@
             onstart={() => {
               installError = null;
             }}
+            onfail={(message: string) => {
+              installError = message;
+            }}
           />
         </div>
 

@@ -142,7 +142,14 @@
 
   {#snippet actions()}
     <button class="btn btn-sm" onclick={oncancel}>{m.common_button_cancel()}</button>
-    <button class="btn btn-primary btn-sm" disabled={required.length > 0 && !agreed} onclick={onaccept}>
+    <!-- The second click of a double click is meant for what was here before: a button, or the dialog of another family. -->
+    <button
+      class="btn btn-primary btn-sm"
+      disabled={required.length > 0 && !agreed}
+      onclick={(e) => {
+        if (e.detail < 2) onaccept();
+      }}
+    >
       {required.length > 0 ? m.gallery_terms_agreeInstall() : m.gallery_license_acceptInstall()}
     </button>
   {/snippet}

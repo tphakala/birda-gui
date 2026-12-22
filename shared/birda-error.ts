@@ -47,6 +47,9 @@ export function describeBirdaFailure(message: string): BirdaFailure {
 export const failureText = (thrown: unknown): string =>
   describeBirdaFailure(thrown instanceof Error ? thrown.message : String(thrown)).headline;
 
+/** Whether a failure says that this birda does not have the command it was asked to run, so it is an older one. */
+export const isUnknownCommand = (message: string): boolean => message.includes('unrecognized subcommand');
+
 /** Birda warnings that turn range filtering off, each with the reason to report. */
 const RANGE_FILTER_WARNINGS: readonly (readonly [RegExp, string | null])[] = [
   [

@@ -6,7 +6,7 @@ import * as m from '$paraglide/messages';
 import { familyOf, regionalVariants, replacedFamily, variantFor } from '$lib/gallery/logic';
 import { termsKeys } from '$lib/gallery/terms';
 import { appState } from '$lib/stores/app.svelte';
-import { startModelInstall } from '$lib/stores/modelInstall.svelte';
+import { cancelModelInstall, startModelInstall } from '$lib/stores/modelInstall.svelte';
 import { formatFileSize, formatNumber } from '$lib/utils/format';
 import { getBirdaConfig, getLocations, getModelManifest, listAvailableModels, listModels } from '$lib/utils/ipc';
 import { latestRequest } from '$lib/utils/latest';
@@ -51,12 +51,15 @@ class GalleryStore {
 
 export const galleryStore = new GalleryStore();
 
+/** A family's name, from its manifest or else from birda's list; its id when it is in neither. */
+export const familyName = (family: string): string =>
+  galleryStore.manifests[family]?.name ?? galleryStore.available.find((model) => model.id === family)?.name ?? family;
+
 /** A family's name with the region, such as "BirdNET+ V3.0 · Nordic". A family with regions calls its other model global. */
-export function titleOf(family: string, region: string | undefined, name?: string): string {
+export function titleOf(family: string, region: string | undefined, name = familyName(family)): string {
   const manifest = galleryStore.manifests[family];
-  const base = name ?? manifest?.name ?? family;
-  if (region) return `${base} · ${variantFor({ region }, manifest)?.region_name ?? region}`;
-  return regionalVariants(manifest).length > 0 ? `${base} · ${m.gallery_global_title()}` : base;
+  if (region) return `${name} · ${variantFor({ region }, manifest)?.region_name ?? region}`;
+  return regionalVariants(manifest).length > 0 ? `${name} · ${m.gallery_global_title()}` : name;
 }
 
 /** An installed model's title; its own name when birda does not offer it. */
@@ -71,15 +74,39 @@ export const variantFacts = (variant: ManifestVariant | undefined): string[] => 
   ...(variant?.size_bytes === undefined ? [] : [formatFileSize(variant.size_bytes)]),
 ];
 
-/** Installs a model whose terms the user accepted, now or earlier, and remembers that. Resolves like startModelInstall. */
-export function installAccepted(terms: ModelTerms, region?: string): Promise<boolean> {
+/** Remembers that the user accepted a family's terms. */
+export function acceptTerms(terms: ModelTerms): void {
   for (const key of termsKeys(terms)) galleryStore.acceptedTerms.add(key);
   try {
     localStorage.setItem(ACCEPTED_KEY, JSON.stringify([...galleryStore.acceptedTerms]));
   } catch {
     // Without storage the terms are asked for again next time.
   }
+}
+
+/** Installs a model whose terms the user has accepted. Resolves like startModelInstall. */
+export function installAccepted(terms: ModelTerms, region?: string): Promise<boolean> {
   return startModelInstall({ id: terms.id, region }, agreementKeys(terms.documents));
+}
+
+// Grows with each Stop, so a run of installs can tell that one was pressed since it began.
+let stops = 0;
+
+/**
+ * Installs models whose terms the user accepted one after another, until one
+ * fails or Stop is pressed. Goes on when the gallery is left.
+ */
+export async function installInTurn(items: { manifest: ModelManifest; variant: ManifestVariant }[]): Promise<void> {
+  const before = stops;
+  for (const { manifest, variant } of items) {
+    if (stops !== before || !(await installAccepted(manifest, variant.region))) return;
+  }
+}
+
+/** Stops the install in flight and those that were to follow it. */
+export function stopInstalls(): void {
+  stops++;
+  void cancelModelInstall();
 }
 
 /** Reloads the installed models and keeps the app-wide selected model in step with birda's default. */
@@ -88,43 +115,41 @@ export async function refreshInstalled(): Promise<void> {
   appState.selectedModel = galleryStore.installed.find((model) => model.is_default)?.id ?? '';
 }
 
-/** Reads one family's manifest again. */
-export async function refreshManifest(family: string): Promise<void> {
-  const manifest = await getModelManifest(family);
+/** Reads one family's manifest, or notes why birda could not. Drops the result when it is no longer wanted. */
+export async function loadManifest(family: string, wanted = () => true): Promise<void> {
+  let manifest: ModelManifest | undefined;
+  let error: string | undefined;
+  try {
+    manifest = await getModelManifest(family);
+  } catch (e) {
+    error = failureText(e);
+  }
+  if (!wanted()) return;
+  // An unchanged manifest stays the same object, so a reload does not redraw the map.
+  const known = galleryStore.manifests[family];
+  if (known && JSON.stringify(known) === JSON.stringify(manifest)) manifest = known;
   galleryStore.manifests = { ...galleryStore.manifests, [family]: manifest };
+  galleryStore.manifestErrors = { ...galleryStore.manifestErrors, [family]: error };
 }
 
 const loadRequest = latestRequest();
 
 /**
- * Loads the installed models, the families and their manifests. Rejects when
- * birda cannot list models; a family whose manifest fails is recorded in
- * manifestErrors and does not affect the others.
+ * Loads the installed models, the families and their manifests, each of which
+ * shows as soon as birda has read it. Rejects when birda cannot list models; a
+ * family whose manifest fails or takes long does not affect the others.
  */
 export async function loadGallery(): Promise<void> {
   const isLatest = loadRequest();
   galleryStore.loading = true;
   try {
     const [available] = await Promise.all([listAvailableModels(), refreshInstalled()]);
-    const results = await Promise.allSettled(available.map((model) => getModelManifest(model.id)));
     if (!isLatest()) return;
-    const manifests: typeof galleryStore.manifests = {};
-    const errors: typeof galleryStore.manifestErrors = {};
-    results.forEach((result, i) => {
-      const { id } = available[i];
-      if (result.status === 'rejected') {
-        errors[id] = failureText(result.reason);
-        return;
-      }
-      // An unchanged manifest stays the same object, so a reload does not redraw the map.
-      const known = galleryStore.manifests[id];
-      manifests[id] = known && JSON.stringify(known) === JSON.stringify(result.value) ? known : result.value;
-    });
     galleryStore.available = available;
-    galleryStore.manifests = manifests;
-    galleryStore.manifestErrors = errors;
     if (!available.some((model) => model.id === galleryStore.family)) galleryStore.family = available.at(0)?.id ?? '';
     galleryStore.tab ??= galleryStore.installed.length > 0 ? 'installed' : 'browse';
+
+    await Promise.all(available.map((model) => loadManifest(model.id, isLatest)));
   } finally {
     if (isLatest()) galleryStore.loading = false;
   }

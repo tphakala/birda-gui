@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeBirdaFailure,
   failureText,
+  isUnknownCommand,
   rangeFilterDisabledReason,
   speciesFetchProblem,
   stripAnsi,
@@ -73,6 +74,14 @@ describe('failureText', () => {
     );
     expect(failureText(error)).toBe('registry is damaged');
     expect(failureText('no network')).toBe('no network');
+  });
+});
+
+describe('isUnknownCommand', () => {
+  it('knows what birda 1.8.1 answers to a command it does not have', () => {
+    const answer = "error: unrecognized subcommand 'manifest'\n\nUsage: birda models [OPTIONS] <COMMAND>\n";
+    expect(isUnknownCommand(failureText(new Error(`birda command failed: ${answer}`)))).toBe(true);
+    expect(isUnknownCommand('registry entry is damaged')).toBe(false);
   });
 });
 

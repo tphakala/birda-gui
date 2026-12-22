@@ -5,7 +5,7 @@
   import { Cpu } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
   import { familyOf, replacedFamily, variantFor } from '$lib/gallery/logic';
-  import { browseModels, galleryStore, modelTitle, variantFacts } from '$lib/stores/gallery.svelte';
+  import { browseModels, familyName, galleryStore, modelTitle, variantFacts } from '$lib/stores/gallery.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
   import type { InstalledModel, ManifestVariant } from '$shared/types';
 
@@ -75,7 +75,7 @@
                     browseModels(replaced.by);
                   }}
                 >
-                  {m.gallery_replaced_browse({ model: galleryStore.manifests[replaced.by]?.name ?? replaced.by })}
+                  {m.gallery_replaced_browse({ model: familyName(replaced.by) })}
                 </button>
               </p>
             {/if}

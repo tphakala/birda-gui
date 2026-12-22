@@ -4,10 +4,12 @@
   import TermsDialog from './gallery/TermsDialog.svelte';
   import type { InstalledModel, AvailableModel } from '$shared/types';
   import type { ModelTerms } from '$shared/model-terms';
-  import { installAccepted } from '$lib/stores/gallery.svelte';
+  import { acceptTerms, installAccepted } from '$lib/stores/gallery.svelte';
   import { modelInstall } from '$lib/stores/modelInstall.svelte';
   import { getModelManifest } from '$lib/utils/ipc';
+  import { latestRequest } from '$lib/utils/latest';
   import * as m from '$paraglide/messages';
+  import { failureText, isUnknownCommand } from '$shared/birda-error';
 
   /**
    * The classic model catalog: one card per available model, shared by the
@@ -20,9 +22,11 @@
     available: AvailableModel[];
     /** Called when an install is about to start, so the parent can clear an earlier error. */
     onstart?: () => void;
+    /** Called with a message when an install cannot start, because birda could not read the model's terms. */
+    onfail?: (message: string) => void;
   }
 
-  const { installed, available, onstart }: Props = $props();
+  const { installed, available, onstart, onfail }: Props = $props();
 
   // The model whose terms the user is asked to accept.
   let asked = $state.raw<{ terms: ModelTerms; vendor: string } | null>(null);
@@ -37,24 +41,40 @@
     ['MIT', 'https://opensource.org/licenses/MIT'],
   ]);
 
+  const termsRequest = latestRequest();
+
   async function askTerms(model: AvailableModel): Promise<void> {
-    // A birda without manifests has only what the model list says.
-    const listed: ModelTerms = {
-      id: model.id,
-      name: model.name,
-      license: {
-        type: model.license,
-        url: LICENSE_URLS.get(model.license) ?? '',
-        commercial_use: model.commercial_use,
-        share_alike: model.share_alike ?? false,
-      },
-    };
-    asked = { terms: await getModelManifest(model.id).catch(() => listed), vendor: model.vendor };
+    const isLatest = termsRequest();
+    let terms: ModelTerms | undefined;
+    let reason = '';
+    try {
+      terms = await getModelManifest(model.id);
+    } catch (e) {
+      reason = failureText(e);
+      if (isUnknownCommand(reason)) terms = listedTerms(model);
+    }
+    // The user may have chosen another model while birda read this one's manifest.
+    if (!isLatest()) return;
+    if (terms) asked = { terms, vendor: model.vendor };
+    else onfail?.(m.gallery_family_failed({ model: model.name, error: reason }));
   }
+
+  /** What the model list says about a model's terms, which is all a birda without manifests has. */
+  const listedTerms = (model: AvailableModel): ModelTerms => ({
+    id: model.id,
+    name: model.name,
+    license: {
+      type: model.license,
+      url: LICENSE_URLS.get(model.license) ?? '',
+      commercial_use: model.commercial_use,
+      share_alike: model.share_alike ?? false,
+    },
+  });
 
   function install(terms: ModelTerms): void {
     asked = null;
     onstart?.();
+    acceptTerms(terms);
     void installAccepted(terms);
   }
 </script>

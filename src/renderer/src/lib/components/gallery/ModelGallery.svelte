@@ -17,17 +17,19 @@
   import type { GalleryActions } from '$lib/gallery/actions';
   import { isDark } from '$lib/stores/app.svelte';
   import {
+    acceptTerms,
     galleryStore,
-    installAccepted,
+    installInTurn,
     loadGallery,
+    loadManifest,
     loadPlaces,
     modelTitle,
     refreshInstalled,
-    refreshManifest,
+    stopInstalls,
     titleOf,
   } from '$lib/stores/gallery.svelte';
-  import { cancelModelInstall, modelInstall, reportInstallOutcomes } from '$lib/stores/modelInstall.svelte';
-  import { failureText } from '$shared/birda-error';
+  import { modelInstall, reportInstallOutcomes } from '$lib/stores/modelInstall.svelte';
+  import { failureText, isUnknownCommand } from '$shared/birda-error';
   import type { InstalledModel, ManifestVariant, ModelManifest } from '$shared/types';
 
   let error = $state<string | null>(null);
@@ -40,8 +42,9 @@
 
   const family = $derived(galleryStore.available.find((model) => model.id === galleryStore.family));
   const manifest = $derived(galleryStore.manifests[galleryStore.family]);
-  // A birda without manifests can still install its models one by one.
-  const legacy = $derived(galleryStore.available.length > 0 && Object.keys(galleryStore.manifests).length === 0);
+  const manifestError = $derived(galleryStore.manifestErrors[galleryStore.family]);
+  // A birda too old to have manifests can still install its models one by one.
+  const legacy = $derived(manifestError !== undefined && isUnknownCommand(manifestError));
   const colors = $derived(mapColors(isDark()));
 
   const updates = $derived(
@@ -57,7 +60,7 @@
       return changing || modelInstall.current !== null;
     },
     install: (source, variant) => void installModels([{ manifest: source, variant }]),
-    cancelInstall: () => void cancelModelInstall(),
+    cancelInstall: stopInstalls,
     setDefault: (model) => void makeDefault(model),
     remove: (model) => {
       removeError = null;
@@ -70,16 +73,21 @@
       terms = { manifest: source, answer };
     });
     terms = null;
+    if (accepted) acceptTerms(source);
     return accepted;
   }
 
-  /** Installs one after another, asking for terms first where needed. Stops at the first that is declined, cancelled or fails. */
+  /**
+   * Installs models one after another. All terms still to be accepted are asked for first, once per
+   * family, since nobody may be here to answer later; the models of a family that is declined are left out.
+   */
   async function installModels(items: { manifest: ModelManifest; variant: ManifestVariant }[]): Promise<void> {
     error = null;
-    for (const { manifest: source, variant } of items) {
-      if (termsPending(source, galleryStore.acceptedTerms) && !(await askTerms(source))) return;
-      if (!(await installAccepted(source, variant.region))) return;
+    const accepted: ModelManifest[] = [];
+    for (const source of new Set(items.map((item) => item.manifest))) {
+      if (!termsPending(source, galleryStore.acceptedTerms) || (await askTerms(source))) accepted.push(source);
     }
+    await installInTurn(items.filter((item) => accepted.includes(item.manifest)));
   }
 
   // Report each install that ends once, wherever it was started: this window's
@@ -88,27 +96,28 @@
     const model = titleOf(finished.request.id, finished.request.region);
     if (finished.outcome === 'installed') {
       announcement = m.gallery_installedToast({ model });
-      refreshInstalled().catch((e: unknown) => {
-        error = failureText(e);
-      });
     } else if (finished.outcome === 'cancelled') {
       announcement = m.gallery_download_cancelled();
     } else if (finished.errorCode === 'agreement_required') {
       // The documents changed after the manifest was read; with the new manifest the next try asks again.
       error = m.gallery_terms_changed({ model });
-      refreshManifest(finished.request.id).catch(() => undefined);
+      void loadManifest(finished.request.id);
     } else {
       error = m.gallery_download_failed({ model, error: finished.error ?? '' });
     }
+    // However it ended: a Stop can come after birda has added the model.
+    refreshInstalled().catch((e: unknown) => {
+      error ??= failureText(e);
+    });
   });
 
   async function load(): Promise<void> {
-    error = null;
     try {
       await loadGallery();
     } catch (e) {
       console.error('Failed to load the models:', e);
-      error = m.gallery_error_loadFailed();
+      // Loading on mount leaves a message alone: it can be about an install that ended while the gallery was closed.
+      error ??= m.gallery_error_loadFailed();
     }
   }
 
@@ -116,6 +125,11 @@
     void load();
     void loadPlaces();
   });
+
+  function reload(): void {
+    error = null;
+    void load();
+  }
 
   async function makeDefault(model: InstalledModel): Promise<void> {
     changing = true;
@@ -149,6 +163,17 @@
     }
   }
 </script>
+
+<!-- For when birda has not said anything to show, yet or at all. -->
+{#snippet nothing()}
+  <div class="grid flex-1 place-items-center py-12">
+    {#if galleryStore.loading}
+      <span class="loading loading-spinner" role="status" aria-label={m.common_loading()}></span>
+    {:else}
+      <button class="btn btn-sm" onclick={reload}>{m.gallery_error_retry()}</button>
+    {/if}
+  </div>
+{/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col gap-3" style:--map-covered={colors.covered} style:--map-partly={colors.zone}>
   <!-- The filter every CoverageMap on the page refers to. -->
@@ -193,7 +218,7 @@
         {m.gallery_updateAll()} ({updates.length})
       </button>
     {/if}
-    <button class="btn btn-ghost btn-sm gap-1.5" onclick={load} disabled={galleryStore.loading}>
+    <button class="btn btn-ghost btn-sm gap-1.5" onclick={reload} disabled={galleryStore.loading}>
       <RefreshCw size={14} class={galleryStore.loading ? 'motion-safe:animate-spin' : ''} />{m.gallery_refresh()}
     </button>
   </div>
@@ -213,9 +238,7 @@
   <div class="sr-only" aria-live="polite">{announcement}</div>
 
   {#if galleryStore.available.length === 0 && galleryStore.loading}
-    <div class="grid flex-1 place-items-center py-12">
-      <span class="loading loading-spinner" role="status" aria-label={m.common_loading()}></span>
-    </div>
+    {@render nothing()}
   {:else if galleryStore.tab === 'installed'}
     <InstalledView {actions} />
   {:else if legacy}
@@ -228,38 +251,44 @@
       onstart={() => {
         error = null;
       }}
+      onfail={(message: string) => {
+        error = message;
+      }}
     />
   {:else if family}
     <FamilyPicker />
-    {#if !manifest}
+    {#if manifestError !== undefined}
       <div role="alert" class="alert alert-warning">
-        <span class="flex-1">
-          {m.gallery_family_failed({ model: family.name, error: galleryStore.manifestErrors[family.id] ?? '' })}
-        </span>
-        <button class="btn btn-sm" onclick={load}>{m.gallery_error_retry()}</button>
+        <span class="flex-1">{m.gallery_family_failed({ model: family.name, error: manifestError })}</span>
+        <button class="btn btn-sm" onclick={reload}>{m.gallery_error_retry()}</button>
       </div>
+    {:else if !manifest}
+      {@render nothing()}
     {:else if regionalVariants(manifest).length > 0}
       <RegionExplorer {manifest} {actions} />
     {:else}
       <SingleModel {family} {manifest} {actions} />
     {/if}
   {:else}
-    <button class="btn btn-sm mx-auto my-12" onclick={load}>{m.gallery_error_retry()}</button>
+    {@render nothing()}
   {/if}
 
-  {#if terms}
-    {@const { manifest: source, answer } = terms}
-    <TermsDialog
-      terms={source}
-      vendor={galleryStore.available.find((model) => model.id === source.id)?.vendor}
-      onaccept={() => {
-        answer(true);
-      }}
-      oncancel={() => {
-        answer(false);
-      }}
-    />
-  {/if}
+  <!-- A new dialog for each family, with its box unticked. -->
+  {#key terms}
+    {#if terms}
+      {@const { manifest: source, answer } = terms}
+      <TermsDialog
+        terms={source}
+        vendor={galleryStore.available.find((model) => model.id === source.id)?.vendor}
+        onaccept={() => {
+          answer(true);
+        }}
+        oncancel={() => {
+          answer(false);
+        }}
+      />
+    {/if}
+  {/key}
 
   {#if removing}
     <RemoveModelModal
