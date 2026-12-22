@@ -57,7 +57,7 @@
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2.5">
           {#if icon}
-            {@const Icon = icon}
+            {const Icon = $derived(icon)}
             <Icon size={iconSize} class={iconClass} />
           {/if}
           <h3 id={titleId} class="text-lg font-semibold">{title}</h3>

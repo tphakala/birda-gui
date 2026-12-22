@@ -66,8 +66,7 @@
 {/snippet}
 
 <li
-  class="row"
-  class:open
+  class={['row', { open }]}
   tabindex="-1"
   onpointerenter={() => {
     onpoint(true);

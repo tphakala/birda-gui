@@ -64,7 +64,7 @@
       </div>
       <div>
         <dt>{m.settings_licenseModal_commercialUse()}</dt>
-        <dd class:font-semibold={!terms.license.commercial_use}>
+        <dd class={{ 'font-semibold': !terms.license.commercial_use }}>
           {terms.license.commercial_use ? m.settings_licenseModal_allowed() : m.settings_licenseModal_notAllowed()}
         </dd>
       </div>
@@ -87,8 +87,7 @@
         <div class="flex items-center gap-2">
           {#each documents as doc (doc.url)}
             <button
-              class="btn btn-sm"
-              class:btn-active={doc === current}
+              class={['btn btn-sm', { 'btn-active': doc === current }]}
               aria-pressed={doc === current}
               onclick={() => (current = doc)}
             >
@@ -112,7 +111,7 @@
             {:then text}
               {#each readDocument(text) as block, i (i)}
                 {#if block.kind === 'heading'}
-                  <p class="heading" class:top={block.level === 1}>{block.text}</p>
+                  <p class={['heading', { top: block.level === 1 }]}>{block.text}</p>
                 {:else if block.kind === 'list'}
                   <ul>
                     {#each block.items as item, j (j)}<li>{item}</li>{/each}

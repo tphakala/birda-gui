@@ -263,7 +263,7 @@
   />
 {/snippet}
 
-<div class="explorer" class:mapless={mapped.length === 0}>
+<div class={['explorer', { mapless: mapped.length === 0 }]}>
   <div class="panel">
     <form
       class="search"
@@ -352,7 +352,7 @@
           {:else if current?.regions.length === 0}
             <p class="note">{m.gallery_place_uncovered()}</p>
           {/if}
-          <ul class:stale={answer && !current}>
+          <ul class={{ stale: answer && !current }}>
             {#each placeVariants as variant, i (variant.region ?? '')}
               {@render row('place', variant, { best: i === 0 && current !== null })}
             {/each}

@@ -86,13 +86,13 @@
   </div>
 {:else if scanResult?.files.length === 1}
   <!-- Single file info card -->
-  {@const file = scanResult.files[0]}
-  {@const parsedNameStart = parseRecordingStart(file.name)}
-  {@const recordedAtDate = file.audiomoth?.recordedAt ? new Date(file.audiomoth.recordedAt) : null}
-  {@const validRecorded = recordedAtDate && !Number.isNaN(recordedAtDate.getTime()) ? recordedAtDate : null}
-  {@const recStart = validRecorded ?? parsedNameStart}
-  {@const isUtc = file.audiomoth?.timezoneOffsetMin === 0}
-  {@const tzOpt = isUtc ? { timeZone: 'UTC' as const } : undefined}
+  {const file = $derived(scanResult.files[0])}
+  {const parsedNameStart = $derived(parseRecordingStart(file.name))}
+  {const recordedAtDate = $derived(file.audiomoth?.recordedAt ? new Date(file.audiomoth.recordedAt) : null)}
+  {const validRecorded = $derived(recordedAtDate && !Number.isNaN(recordedAtDate.getTime()) ? recordedAtDate : null)}
+  {const recStart = $derived(validRecorded ?? parsedNameStart)}
+  {const isUtc = $derived(file.audiomoth?.timezoneOffsetMin === 0)}
+  {const tzOpt = $derived(isUtc ? { timeZone: 'UTC' as const } : undefined)}
   <div class="flex flex-1 flex-col p-6">
     <h3 class="text-base-content/70 mb-4 text-sm font-medium">{m.sourceFiles_sourceFile()}</h3>
     <div class="card border-base-300 bg-base-100 border p-5">
@@ -219,7 +219,7 @@
         </thead>
         <tbody>
           {#each scanResult.files as file, i (file.path)}
-            {@const status = getStatus(file.path)}
+            {const status = $derived(getStatus(file.path))}
             <tr
               class="hover:bg-base-200/50 {status === 'processing' ? 'bg-primary/5' : ''} {status === 'failed'
                 ? 'bg-error/5'

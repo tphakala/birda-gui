@@ -228,7 +228,7 @@
 
           <!-- Hour cells -->
           {#each hours as h (h)}
-            {@const count = cellMap.get(`${sp.scientific_name}:${h}`) ?? 0}
+            {const count = $derived(cellMap.get(`${sp.scientific_name}:${h}`) ?? 0)}
             <div
               class="tooltip {h <= 4
                 ? 'tooltip-right'

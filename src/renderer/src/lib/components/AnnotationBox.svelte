@@ -57,9 +57,10 @@
     {#each edges as edge (edge)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
-        class="bg-base-content/70 absolute"
-        class:cursor-ew-resize={edge === 'left' || edge === 'right'}
-        class:cursor-ns-resize={edge === 'top' || edge === 'bottom'}
+        class={[
+          'bg-base-content/70 absolute',
+          edge === 'left' || edge === 'right' ? 'cursor-ew-resize' : 'cursor-ns-resize',
+        ]}
         style={edge === 'left'
           ? 'left:-3px;top:0;width:6px;height:100%'
           : edge === 'right'

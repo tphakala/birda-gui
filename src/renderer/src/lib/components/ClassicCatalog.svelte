@@ -82,8 +82,8 @@
 
 <div class="grid grid-cols-1 gap-4 md:grid-cols-2" {@attach keepFocus}>
   {#each available as model (model.id)}
-    {@const isInstalled = installedIds.has(model.id)}
-    {@const isInstalling = installing === model.id}
+    {const isInstalled = $derived(installedIds.has(model.id))}
+    {const isInstalling = $derived(installing === model.id)}
     <div class="card border-base-300 bg-base-200 border outline-none" tabindex="-1">
       <div class="card-body gap-3 p-4">
         <div class="flex items-start gap-3">
@@ -137,7 +137,7 @@
 </div>
 
 {#if asked}
-  {@const { terms, vendor } = asked}
+  {const { terms, vendor } = $derived(asked)}
   <TermsDialog
     {terms}
     {vendor}

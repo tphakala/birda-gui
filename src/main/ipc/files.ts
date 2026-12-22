@@ -91,16 +91,17 @@ export async function getAudioMetadata(filePath: string): Promise<AudioMeta> {
     const { parseFile } = await import('music-metadata');
     const metadata = await parseFile(filePath, { duration: true, skipCovers: true });
 
-    // Extract comment - music-metadata stores it in common.comment as an array
-    const commentArr = metadata.common.comment;
-    const comment = Array.isArray(commentArr) ? (commentArr[0]?.text ?? commentArr[0]) : undefined;
-    const artist = metadata.common.artist ?? metadata.common.albumartist;
+    // ffmpeg writes the comment of a WAV to the DESCRIPTION field of a FLAC or OGG, which can have a COMMENT as well.
+    const { comments = [], description = [] } = metadata.common;
+    const texts = [...comments.map((c) => c.text), ...description];
+    const comment = texts.find((text) => text && /Recorded at \d{2}:\d{2}:\d{2} /.test(text)) ?? texts[0];
+    const artist = metadata.common.artist ?? metadata.common.albumArtist;
 
     return {
       durationSec: metadata.format.duration ?? null,
       sampleRate: metadata.format.sampleRate ?? null,
       channels: metadata.format.numberOfChannels ?? null,
-      audiomoth: parseAudioMothComment(comment as string | undefined, artist),
+      audiomoth: parseAudioMothComment(comment, artist),
     };
   } catch {
     return { durationSec: null, sampleRate: null, channels: null, audiomoth: null };

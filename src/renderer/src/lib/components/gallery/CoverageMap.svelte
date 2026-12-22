@@ -18,7 +18,7 @@
       alt={m.gallery_coverage_alt({ region: regionName })}
       loading="lazy"
       decoding="async"
-      class:loaded={image.state === 'loaded'}
+      class={{ loaded: image.state === 'loaded' }}
       onload={() => (image = { src, state: 'loaded' })}
       onerror={() => (image = { src, state: 'failed' })}
     />
