@@ -75,7 +75,7 @@ build/                # Electron-builder resources (macOS entitlements, NSIS ins
 Two separate tsconfig files (never mix them):
 
 - **`tsconfig.json`**: Renderer + Shared. Extends `@tsconfig/svelte`. Includes DOM libs, `$lib`, `$shared` and `$paraglide` aliases.
-- **`tsconfig.node.json`**: Main + Preload + Shared, plus `scripts/*.ts`, `build/vite/` and `vitest.config.ts` (no `allowJs`, so the `.js` scripts are linted but not type-checked). `allowImportingTsExtensions` is on so the Vite configs import local modules as `./externalize.ts`; Vite's planned native config loader needs the extension. Node.js only, no DOM. Has `types: ["node"]`: TypeScript 6 does not auto-include `@types/*` packages, so Node's globals are listed explicitly rather than relying on the reference in Electron's own type declarations.
+- **`tsconfig.node.json`**: Main + Preload + Shared, plus `scripts/*.ts`, `build/vite/` and `vitest.config.ts` (`allowJs` gives the typed lint rules type information for the `.js` scripts; without `checkJs`, tsc does not check them). `allowImportingTsExtensions` is on so the Vite configs import local modules as `./externalize.ts`; Vite's planned native config loader needs the extension. Node.js only, no DOM. Has `types: ["node"]`: TypeScript 6 does not auto-include `@types/*` packages, so Node's globals are listed explicitly rather than relying on the reference in Electron's own type declarations.
 
 Both use: `strict: true`, `exactOptionalPropertyTypes: true`, `noEmit: true`, `moduleResolution: "bundler"`.
 
@@ -116,6 +116,8 @@ task dist:mac               # macOS (dmg)
 task clean                  # Remove out/ and release/
 ```
 
+The `overrides` in `package.json` give electron-builder 26 patched majors of `tar`, `minimatch` and `semver`, the ones electron-builder 27 depends on itself. Remove them with the upgrade to 27.
+
 ## CSS & Styling
 
 - **Tailwind CSS v4** with `@tailwindcss/vite` plugin (no PostCSS config needed)
@@ -150,6 +152,7 @@ Use daisyUI component classes + Tailwind utilities first. A component `<style>` 
 - **Effects**: `$effect()` for side effects. To react to one value changing, read it in the effect and run the work in `untrack()` (`$effect(() => { const _v = appState.runsVersion; untrack(() => reload()); })`); the effect's first run is the initial load. Guard overlapping async loads with `latestRequest()` so only the newest applies its result
 - **Props**: `let { prop1, prop2 } = $props()` destructuring
 - **Events**: event attributes (`onclick={...}`), not legacy `on:` directives
+- **Markup**: `{const x = $derived(...)}` declaration tags, not `{@const}`; conditional classes as `class={['btn', { 'btn-active': on }]}`, not `class:` directives. svelte-check warns about the old forms
 
 State stores are in `src/renderer/src/lib/stores/`:
 

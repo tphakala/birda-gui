@@ -474,7 +474,7 @@
         <span class="text-base-content/60 whitespace-nowrap">{headerCount}</span>
 
         {#if selectedRun.range_filter_note !== null}
-          {@const reason = m.analysis_rangeFilterOff({ reason: selectedRun.range_filter_note })}
+          {const reason = $derived(m.analysis_rangeFilterOff({ reason: selectedRun.range_filter_note }))}
           <div class="tooltip tooltip-bottom shrink-0" data-tip={reason}>
             <!-- Focusable so keyboard users can reach the tooltip text. -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

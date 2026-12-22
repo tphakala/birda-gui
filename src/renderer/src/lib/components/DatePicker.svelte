@@ -247,8 +247,8 @@
       role="presentation"
     >
       {#each calendarDays as { day, month, year, current }, i (i)}
-        {@const selected = isSelectedDay(day, month, year)}
-        {@const today = isTodayDay(day, month, year)}
+        {const selected = $derived(isSelectedDay(day, month, year))}
+        {const today = $derived(isTodayDay(day, month, year))}
         <button
           type="button"
           tabindex={isFocusDay(day, month, year) ? 0 : -1}

@@ -698,7 +698,7 @@
           {#if customSearchResults.length > 0}
             <div class="border-base-300 mt-1 max-h-40 overflow-y-auto rounded border">
               {#each customSearchResults as result (result.scientific_name)}
-                {@const isSelected = customSelected.has(result.scientific_name)}
+                {const isSelected = $derived(customSelected.has(result.scientific_name))}
                 <label
                   class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors
                     {isSelected ? 'bg-primary/10' : 'hover:bg-base-200'}"
@@ -776,7 +776,7 @@
 
 <!-- Delete Species List Confirmation -->
 {#if pendingDelete}
-  {@const target = pendingDelete}
+  {const target = $derived(pendingDelete)}
   <dialog
     class="modal"
     {@attach showModal}

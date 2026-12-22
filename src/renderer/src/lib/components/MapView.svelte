@@ -37,16 +37,18 @@
 <div class="bg-base-200 relative flex-1">
   <AppMap center={[24.9384, 60.1699]} zoom={4} class="h-full w-full" message={m.map_unavailable()}>
     {#each mapState.locations as loc (loc.location_id)}
-      {@const size = markerSize(loc)}
-      {@const color = markerColor(loc)}
-      {@const dimmed = mapState.selectedSpecies !== null && !mapState.speciesCounts.has(loc.location_id)}
+      {const size = $derived(markerSize(loc))}
+      {const color = $derived(markerColor(loc))}
+      {const dimmed = $derived(mapState.selectedSpecies !== null && !mapState.speciesCounts.has(loc.location_id))}
       <Marker lnglat={[loc.longitude, loc.latitude]}>
         {#snippet content()}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
-            class="flex cursor-pointer items-center justify-center rounded-full border-2 border-white text-xs font-bold text-white shadow-md transition-opacity"
-            class:px-1={shownCount(loc) >= 1000}
+            class={[
+              'flex cursor-pointer items-center justify-center rounded-full border-2 border-white text-xs font-bold text-white shadow-md transition-opacity',
+              { 'px-1': shownCount(loc) >= 1000 },
+            ]}
             style="min-width: {size}px; height: {size}px; background-color: {color}; opacity: {dimmed ? 0.3 : 1};"
             onclick={() => {
               toggleLocation(loc);
@@ -61,7 +63,7 @@
     {/each}
 
     {#if selectedLocation}
-      {@const loc = selectedLocation}
+      {const loc = $derived(selectedLocation)}
       <Popup lnglat={[loc.longitude, loc.latitude]} onclose={() => (selectedLocationId = null)}>
         <div class="min-w-40">
           <h4 class="text-sm font-semibold">{loc.name ?? m.map_unknownLocation()}</h4>

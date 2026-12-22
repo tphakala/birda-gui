@@ -361,17 +361,17 @@
     <div class="flex flex-1 flex-col overflow-hidden">
       <!-- Lazy keep-alive: mount on first visit, then toggle via CSS -->
       {#if visited.detections}
-        <div class="flex flex-1 flex-col overflow-hidden" class:hidden={appState.activeTab !== 'detections'}>
+        <div class={['flex flex-1 flex-col overflow-hidden', { hidden: appState.activeTab !== 'detections' }]}>
           <DetectionsPage />
         </div>
       {/if}
       {#if visited.map}
-        <div class="flex flex-1 flex-col overflow-hidden" class:hidden={appState.activeTab !== 'map'}>
+        <div class={['flex flex-1 flex-col overflow-hidden', { hidden: appState.activeTab !== 'map' }]}>
           <MapPage />
         </div>
       {/if}
       {#if visited.species}
-        <div class="flex flex-1 flex-col overflow-hidden" class:hidden={appState.activeTab !== 'species'}>
+        <div class={['flex flex-1 flex-col overflow-hidden', { hidden: appState.activeTab !== 'species' }]}>
           <SpeciesPage />
         </div>
       {/if}

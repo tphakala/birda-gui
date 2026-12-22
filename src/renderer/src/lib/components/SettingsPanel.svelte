@@ -498,7 +498,7 @@
     <!-- Sub-tab bar -->
     <div class="tabs tabs-border">
       {#each subTabs as tab (tab.id)}
-        <button class="tab" class:tab-active={activeSubTab === tab.id} onclick={() => (activeSubTab = tab.id)}>
+        <button class={['tab', { 'tab-active': activeSubTab === tab.id }]} onclick={() => (activeSubTab = tab.id)}>
           {tab.label}
         </button>
       {/each}

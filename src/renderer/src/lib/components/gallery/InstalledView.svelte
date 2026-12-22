@@ -46,9 +46,9 @@
     <p class="text-base-content/65 text-sm">{m.gallery_installed_intro()}</p>
     <ul class="border-base-300 rounded-box divide-base-300 divide-y border">
       {#each models as model (model.id)}
-        {@const manifest = galleryStore.manifests[familyOf(model)]}
-        {@const variant = variantFor(model, manifest)}
-        {@const replaced = replacedFamily(model)}
+        {const manifest = $derived(galleryStore.manifests[familyOf(model)])}
+        {const variant = $derived(variantFor(model, manifest))}
+        {const replaced = $derived(replacedFamily(model))}
         <li class="flex items-center gap-4 px-4 py-3">
           <span class="thumb">
             {#if manifest && variant?.region}

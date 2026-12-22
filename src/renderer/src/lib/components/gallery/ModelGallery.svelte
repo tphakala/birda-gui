@@ -224,7 +224,7 @@
     <!-- The install in flight, on both tabs, so it can be followed and cancelled from anywhere in the gallery. -->
     <div class="flex min-w-0 flex-1 items-center gap-3">
       {#if modelInstall.current !== null || galleryStore.installing}
-        {@const request = modelInstall.current?.request}
+        {const request = $derived(modelInstall.current?.request)}
         <span class="truncate text-sm font-medium">{request && titleOf(request.id, request.region)}</span>
         <div class="w-52 shrink-0">
           <DownloadProgress
@@ -299,7 +299,7 @@
   <!-- A new dialog for each family, with its box unticked. -->
   {#key terms}
     {#if terms}
-      {@const { manifest: source, answer } = terms}
+      {const { manifest: source, answer } = $derived(terms)}
       <TermsDialog
         terms={source}
         vendor={galleryStore.available.find((model) => model.id === source.id)?.vendor}

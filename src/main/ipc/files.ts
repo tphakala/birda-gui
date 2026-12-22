@@ -91,16 +91,14 @@ export async function getAudioMetadata(filePath: string): Promise<AudioMeta> {
     const { parseFile } = await import('music-metadata');
     const metadata = await parseFile(filePath, { duration: true, skipCovers: true });
 
-    // Extract comment - music-metadata stores it in common.comment as an array
-    const commentArr = metadata.common.comment;
-    const comment = Array.isArray(commentArr) ? (commentArr[0]?.text ?? commentArr[0]) : undefined;
-    const artist = metadata.common.artist ?? metadata.common.albumartist;
+    const comment = metadata.common.comments?.[0]?.text;
+    const artist = metadata.common.artist ?? metadata.common.albumArtist;
 
     return {
       durationSec: metadata.format.duration ?? null,
       sampleRate: metadata.format.sampleRate ?? null,
       channels: metadata.format.numberOfChannels ?? null,
-      audiomoth: parseAudioMothComment(comment as string | undefined, artist),
+      audiomoth: parseAudioMothComment(comment, artist),
     };
   } catch {
     return { durationSec: null, sampleRate: null, channels: null, audiomoth: null };
