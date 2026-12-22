@@ -36,6 +36,9 @@ export default defineConfig(({ command }) => ({
     paraglideVitePlugin({
       project: resolve(root, 'project.inlang'),
       outdir: resolve(root, 'src/renderer/src/paraglide'),
+      // The default for builds is virtual modules, which leaves no messages/_index.js on disk for
+      // scripts/check-paraglide-output.js to read.
+      ...(command === 'build' && { outputStructure: 'message-modules' as const }),
     }),
   ],
   resolve: {

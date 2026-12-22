@@ -12,7 +12,7 @@ Desktop GUI for the **birda** bird species detection CLI. Built with Electron + 
 | Language     | TypeScript                         | 6.0.x (strict mode)                    |
 | Bundler      | Vite (direct configs + dev script) | 8.x (Rolldown)                         |
 | Database     | better-sqlite3                     | 13.x                                   |
-| i18n         | Paraglide (compile-time)           | 2.x                                    |
+| i18n         | Paraglide (compile-time)           | 3.x                                    |
 | Maps         | MapLibre GL + svelte-maplibre-gl   | 6.x / 2.x                              |
 | Audio        | WaveSurfer.js                      | 8.x                                    |
 | Icons        | Lucide Svelte (`@lucide/svelte`)   | 1.x                                    |
