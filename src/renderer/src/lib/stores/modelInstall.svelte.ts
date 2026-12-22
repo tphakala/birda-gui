@@ -23,9 +23,16 @@ interface ModelInstallState {
  */
 export const modelInstall = $state<ModelInstallState>({ current: null, lastFinished: null, reportedSeq: 0 });
 
+/** The install in flight, when it is for this family and region. */
+export function installOf(family: string, region: string | undefined): ModelInstallState['current'] {
+  const current = modelInstall.current;
+  return current?.request.id === family && current.request.region === region ? current : null;
+}
+
 let finishedCount = 0;
 let syncing = false;
 
+// Main echoes the request without agreedDocuments, so that is not compared.
 function sameRequest(a: ModelInstallRequest, b: ModelInstallRequest): boolean {
   return a.id === b.id && a.region === b.region && a.variant === b.variant;
 }

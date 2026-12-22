@@ -127,8 +127,8 @@ const IGNORED_IDENTICAL_KEYS = new Set([
   'gallery_group_asia', // Asia (Es/It)
   'gallery_group_africa', // Africa (It)
   'gallery_group_oceania', // Oceania (It/Pl)
-  'gallery_detail_download', // Download (Da - project uses the loanword)
-  'gallery_provenance', // v{version} build {build} - cs/da/fr/hu/it/nl/sv keep the "build" loanword, matching en (de/es/fi/pl/pt translate it)
+  'gallery_version', // Version {version} (Da/De/Fr/Sv)
+  'gallery_terms_attribution', // Attribution (Fr)
 ]);
 
 /**

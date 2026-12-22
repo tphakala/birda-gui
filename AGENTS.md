@@ -125,7 +125,7 @@ task clean                  # Remove out/ and release/
 - Brand blue `#023E8A` is the theme primary and accent color (a brighter variant in `birda-dark`)
 - Prettier plugin auto-sorts Tailwind classes
 
-Use daisyUI component classes + Tailwind utilities. Do not write custom CSS unless absolutely necessary.
+Use daisyUI component classes + Tailwind utilities first. A component `<style>` block is fine where they do not reach, such as the model gallery's list and map layout; take its colors from the theme variables.
 
 ## Linting
 
@@ -153,12 +153,12 @@ Use daisyUI component classes + Tailwind utilities. Do not write custom CSS unle
 
 State stores are in `src/renderer/src/lib/stores/`:
 
-- `app.svelte.ts`: Global UI state (active tab, settings, selections). `catalogChanged()` bumps `runsVersion`, which views that show runs watch to reload, and refreshes the status bar counts. `birdaStatus` holds the last birda CLI check and `refreshBirdaStatus()` redoes it (the status bar and Settings both read it). `speciesListsChanged()` bumps `speciesListsVersion` the same way for species lists. `requestTab()` opens a tab, or sets `pendingTab` so the sidebar asks first when Settings has unsaved changes. `listFilterRequest` is the one-shot request from the Species page for Detections to filter by a list
+- `app.svelte.ts`: Global UI state (active tab, settings, selections). `catalogChanged()` bumps `runsVersion`, which views that show runs watch to reload, and refreshes the status bar counts. `isDark` says whether the dark theme is showing, for code that cannot use the theme's CSS variables. `birdaStatus` holds the last birda CLI check and `refreshBirdaStatus()` redoes it (the status bar and Settings both read it). `speciesListsChanged()` bumps `speciesListsVersion` the same way for species lists. `requestTab()` opens a tab, or sets `pendingTab` so the sidebar asks first when Settings has unsaved changes. `listFilterRequest` is the one-shot request from the Species page for Detections to filter by a list
 - `analysis.svelte.ts`: Analysis progress tracking
 - `log.svelte.ts`: Application log entries
 - `map.svelte.ts`: Map view state
 - `annotation.svelte.ts`: Annotation editor boxes and their persistence
-- `gallery.svelte.ts`: Model gallery state (tab, family, manifests, installed models, accepted licenses, errors)
+- `gallery.svelte.ts`: Model gallery data (families, manifests, installed models, accepted terms, places) and its loading
 - `modelInstall.svelte.ts`: The model install in flight and the last one that ended, for the whole window; `followModelInstalls()` (called once from App) keeps it in step with the main process
 - `toast.svelte.ts`: The single app-wide transient toast
 
@@ -188,6 +188,7 @@ Security constraints:
 - The only permission granted is `clipboard-sanitized-write`, and only to the app page. Everything else is denied.
 - No DevTools, reload or toggle-DevTools menu items in packaged builds (`app.isPackaged`).
 - Electron fuses are set in `package.json` (`build.electronFuses`): `runAsNode`, NODE_OPTIONS and `--inspect` arguments are disabled, and the app loads only from the asar. Disabling the NODE_OPTIONS fuse also means `NODE_EXTRA_CA_CERTS` is ignored by packaged builds; this is accepted. The asar integrity fuse and `grantFileProtocolExtraPrivileges` are not changed.
+- Custom `birda-map://<family>/<region>` protocol (`src/main/media-protocol.ts`, `src/main/birda/coverageCache.ts`) for the coverage images of regional models: main derives each address from a birda manifest, downloads it over https with redirects limited to the same host and Hugging Face's, re-encodes it and caches it in `{userData}/coverage-cache`. The renderer only names a family and region.
 - Custom `birda-media://` protocol (`src/main/media-protocol.ts`) for audio and image files: restricted to audio and PNG extensions, and to files inside the clip folders (the configured absolute clip output folder and `{userData}/clips`) or inside something an analysis run was started on (`analysis_runs.source_path`). The same resolved path is checked, opened and served.
 
 ## Database
@@ -257,4 +258,5 @@ The Rust CLI backend lives in the [birda](https://github.com/tphakala/birda) rep
 
 - When changing output types in TypeScript ([shared/types.ts](shared/types.ts)), ensure compatibility with Rust output structures in `../birda/src/output/types.rs`.
 - NDJSON streaming format from birda CLI is parsed in [src/main/birda/](src/main/birda/)
+- Which regional model fits a place is birda's decision (`birda models regions`). `src/renderer/src/lib/gallery/zones.ts` repeats the rule of `../birda/src/registry/region.rs` only to draw the map; `zones.fixture.json` holds birda's own answers that its test compares with
 - Birda children started with `birdaChildEnv(birdaPath)` from `src/main/birda/runner.ts` (analysis, `execBirda`, GPU provider detection, model install, clip extraction; not the `-V` version probe) get `NO_COLOR=1`, plus on macOS and Linux `ORT_DYLIB_PATH` pointing at the ONNX Runtime library next to the binary when that file exists and the variable is unset or empty (birda#442).

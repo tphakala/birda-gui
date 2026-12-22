@@ -2,37 +2,44 @@
   import { X } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
   import { formatFileSize } from '$lib/utils/format';
-  import type { Download } from '$lib/stores/gallery.svelte';
+  import type { ModelInstallProgress } from '$shared/types';
 
-  const { download, onCancel }: { download: Download; onCancel: () => void } = $props();
+  const {
+    progress,
+    size,
+    oncancel,
+  }: {
+    progress: ModelInstallProgress | null;
+    /** Size of the download, shown while birda reports no progress. */
+    size: number | undefined;
+    oncancel: () => void;
+  } = $props();
+
+  const amount = $derived(
+    progress?.bytesDone !== undefined && progress.bytesTotal !== undefined
+      ? m.gallery_download_progress({
+          done: formatFileSize(progress.bytesDone),
+          total: formatFileSize(progress.bytesTotal),
+        })
+      : size === undefined
+        ? m.gallery_installing()
+        : m.gallery_downloading({ size: formatFileSize(size) }),
+  );
 </script>
 
 <div class="flex items-center gap-2">
   <div class="min-w-0 flex-1">
-    {#if download.percent !== undefined}
-      <progress
-        class="progress progress-primary h-2 w-full"
-        value={download.percent}
-        max="100"
-        aria-label={m.gallery_installing()}
-      ></progress>
-    {:else}
-      <progress class="progress progress-primary h-2 w-full" aria-label={m.gallery_installing()}></progress>
-    {/if}
-    {#if download.bytesDone !== undefined && download.bytesTotal !== undefined}
-      <p class="text-base-content/60 mt-1 text-xs tabular-nums">
-        {m.gallery_download_progress({
-          done: formatFileSize(download.bytesDone),
-          total: formatFileSize(download.bytesTotal),
-        })}
-      </p>
-    {:else}
-      <p class="text-base-content/60 mt-1 text-xs">{m.gallery_installing()}</p>
-    {/if}
+    <progress
+      class="progress progress-primary block h-1.5 w-full"
+      value={progress?.percent}
+      max="100"
+      aria-label={m.gallery_installing()}
+    ></progress>
+    <p class="text-base-content/70 mt-1 truncate text-xs tabular-nums">{amount}</p>
   </div>
   <button
     class="btn btn-ghost btn-xs btn-square"
-    onclick={onCancel}
+    onclick={oncancel}
     aria-label={m.gallery_download_cancel()}
     title={m.gallery_download_cancel()}
   >

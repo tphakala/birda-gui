@@ -464,7 +464,8 @@
 </script>
 
 <div class="flex-1 overflow-auto p-4">
-  <div class="mx-auto max-w-7xl space-y-6">
+  <!-- At least as tall as the panel, so the model gallery can fill it. -->
+  <div class="mx-auto flex min-h-full max-w-7xl flex-col gap-6">
     <h2 class="text-lg font-semibold">{m.settings_title()}</h2>
 
     <!-- Sub-tab bar -->

@@ -341,6 +341,7 @@
     const isDark = appState.theme === 'dark' || (appState.theme === 'system' && systemPrefersDark);
     document.documentElement.setAttribute('data-theme', isDark ? 'birda-dark' : 'birda-light');
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+    appState.isDark = isDark;
   });
 </script>
 

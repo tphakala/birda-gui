@@ -3,6 +3,7 @@ import type {
   CudaDownloadFinished,
   ModelInstallFinished,
   ModelInstallRequest,
+  RegionLookup,
   AnalysisResult,
   AnalysisStatus,
   Annotation,
@@ -156,6 +157,16 @@ export function listAvailableModels(): Promise<AvailableModel[]> {
 
 export function getModelManifest(id: string): Promise<ModelManifest> {
   return window.birda.invoke('birda:models-manifest', id) as Promise<ModelManifest>;
+}
+
+/** Regions of a model that cover a point, best first, by birda's own rule. */
+export function lookUpRegion(id: string, lat: number, lon: number): Promise<RegionLookup> {
+  return window.birda.invoke('birda:models-region-lookup', id, lat, lon) as Promise<RegionLookup>;
+}
+
+/** The text of a document in a model's manifest, by its sha256. */
+export function getModelDocument(id: string, sha256: string): Promise<string> {
+  return window.birda.invoke('birda:models-document', id, sha256) as Promise<string>;
 }
 
 export function installModel(opts: ModelInstallRequest): Promise<ModelInstalledResult> {

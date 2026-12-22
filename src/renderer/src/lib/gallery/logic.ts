@@ -1,22 +1,24 @@
 // Pure, framework-free gallery logic, extracted from the Svelte components so it
 // can be unit tested. Nothing here touches runes, the DOM, or IPC.
-import type { ManifestVariant, ModelManifest, InstalledModel } from '$shared/types';
+import type { GeoPoint, InstalledModel, ManifestVariant, ModelManifest, RegionCountries } from '$shared/types';
 
-/** Stable key for a variant's install/download state (region, or "global"). */
-export function variantKey(family: string, region?: string): string {
-  return `${family}:${region ?? 'global'}`;
+/** Families birda withdrew from its registry, which can still be installed, and the family to use instead. */
+const REPLACED_FAMILIES = new Map([['birdnet-v30', { name: 'BirdNET V3.0 preview', by: 'birdnet-plus-v30' }]]);
+
+/** The registry id a model was installed from. birda releases that did not record it (1.8.1) named the model after it. */
+export const familyOf = (model: InstalledModel): string => model.registry_id ?? model.id;
+
+/** The withdrawn family a model came from, if it did: its name and the family that replaces it. */
+export function replacedFamily(model: InstalledModel): { name: string; by: string } | undefined {
+  return model.registry_id === undefined ? undefined : REPLACED_FAMILIES.get(model.registry_id);
 }
 
-/** Key for remembered license acceptance (per family + license id). */
-export function licenseKey(family: string, licenseType: string): string {
-  return `${family}:${licenseType}`;
-}
-
-/** Lowercase and strip diacritics so "aland" matches "Aland" / "Åland". */
+/** Lowercase and strip diacritics so "aland" matches "Åland". */
 export function foldText(s: string): string {
   return s
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
+    .replaceAll('\u2019', "'")
     .toLowerCase();
 }
 
@@ -25,34 +27,34 @@ export function foldText(s: string): string {
  * auto-selects the hardware variant at install time, so the gallery installs by
  * region only; the manifest's default_variant is the preferred representative.
  */
-export function dedupeRegionVariants(manifest: ModelManifest): ManifestVariant[] {
-  const byRegion = new Map<string, ManifestVariant>();
-  for (const v of manifest.variants) {
+export function regionalVariants(manifest: ModelManifest | undefined): (ManifestVariant & { region: string })[] {
+  const byRegion = new Map<string, ManifestVariant & { region: string }>();
+  for (const v of manifest?.variants ?? []) {
     if (!v.region) continue;
-    const existing = byRegion.get(v.region);
-    if (!existing || v.id === manifest.default_variant) byRegion.set(v.region, v);
+    if (!byRegion.has(v.region) || v.id === manifest?.default_variant)
+      byRegion.set(v.region, { ...v, region: v.region });
   }
   return [...byRegion.values()];
 }
 
-/** The family's global/full variant (no region), preferring default_variant. */
-export function pickGlobalVariant(manifest: ModelManifest): ManifestVariant | undefined {
+/** The family's global variant (no region), preferring default_variant. */
+export function globalVariant(manifest: ModelManifest): ManifestVariant | undefined {
   return (
     manifest.variants.find((v) => !v.region && v.id === manifest.default_variant) ??
     manifest.variants.find((v) => !v.region)
   );
 }
 
-export interface RegionGroup {
+export interface RegionGroup<V extends ManifestVariant = ManifestVariant> {
   slug: string;
   name: string;
   order: number;
-  items: ManifestVariant[];
+  items: V[];
 }
 
 /** Group region variants by continent, ordered by the manifest's group_order. */
-export function groupVariants(variants: ManifestVariant[]): RegionGroup[] {
-  const byGroup = new Map<string, RegionGroup>();
+export function groupVariants<V extends ManifestVariant>(variants: V[]): RegionGroup<V>[] {
+  const byGroup = new Map<string, RegionGroup<V>>();
   for (const v of variants) {
     const slug = v.group ?? 'other';
     let group = byGroup.get(slug);
@@ -65,54 +67,105 @@ export function groupVariants(variants: ManifestVariant[]): RegionGroup[] {
   return [...byGroup.values()].sort((a, b) => a.order - b.order);
 }
 
-export interface RegionMatch {
-  variant: ManifestVariant;
-  rank: number;
-  hint?: { kind: 'core' | 'partial'; country: string };
+/** The country a search matched, and whether the region covers it in full. */
+export interface CountryHit {
+  country: string;
+  coverage: keyof RegionCountries;
+}
+
+export interface RegionMatch<V extends ManifestVariant = ManifestVariant> {
+  variant: V;
+  hit?: CountryHit;
+}
+
+/** Whether a folded query starts a word of the text, so "aland" finds "Åland Islands" but not "New Zealand". */
+function startsWord(text: string | undefined, query: string): boolean {
+  const folded = foldText(text ?? '');
+  for (let at = folded.indexOf(query); at !== -1; at = folded.indexOf(query, at + 1)) {
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(folded[at - 1])) return true;
+  }
+  return false;
+}
+
+function findCountry(
+  variant: ManifestVariant,
+  matches: (name: string, code: string | undefined) => boolean,
+): CountryHit | undefined {
+  for (const coverage of ['core', 'partial'] as const) {
+    // birda lists names and codes in the same order.
+    const codes = variant.country_codes?.[coverage];
+    const country = variant.countries?.[coverage]?.find((name, i) => matches(name, codes?.[i]));
+    if (country !== undefined) return { country, coverage };
+  }
+  return undefined;
 }
 
 /**
- * Rank region variants against a country/region query: region-name matches
- * first, then core-country, then partial-country, then continent-name.
+ * Regions for a typed country or region, best first, by the rules of birda's
+ * `regions_for_country` (`src/registry/region.rs`): a two-letter country code,
+ * else an exact country name, else a word start in the region name, a country or
+ * the continent. The first rule that finds anything wins.
  */
-export function searchRegions(variants: ManifestVariant[], query: string): RegionMatch[] {
-  const q = foldText(query.trim());
-  if (!q) return [];
-  return variants
-    .map((v): RegionMatch => {
-      const name = foldText(v.region_name ?? '');
-      const core = (v.countries?.core ?? []).find((c) => foldText(c).includes(q));
-      const partial = (v.countries?.partial ?? []).find((c) => foldText(c).includes(q));
-      if (name.includes(q)) return { variant: v, rank: 0 };
-      if (core) return { variant: v, rank: 1, hint: { kind: 'core', country: core } };
-      if (partial) return { variant: v, rank: 2, hint: { kind: 'partial', country: partial } };
-      if (foldText(v.group_name ?? '').includes(q)) return { variant: v, rank: 3 };
-      return { variant: v, rank: 99 };
-    })
-    .filter((r) => r.rank < 99)
-    .sort((a, b) => a.rank - b.rank);
+export function searchRegions<V extends ManifestVariant>(variants: V[], query: string): RegionMatch<V>[] {
+  const text = query.trim();
+  const folded = foldText(text);
+  if (!folded) return [];
+
+  const ranked = (find: (variant: V) => { rank: number; hit?: CountryHit } | undefined): RegionMatch<V>[] =>
+    variants
+      .flatMap((variant) => {
+        const found = find(variant);
+        return found ? [{ variant, ...found }] : [];
+      })
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ variant, hit }) => (hit ? { variant, hit } : { variant }));
+  const byCountry = (variant: V, matches: Parameters<typeof findCountry>[1]) => {
+    const hit = findCountry(variant, matches);
+    return hit && { rank: hit.coverage === 'core' ? 1 : 2, hit };
+  };
+
+  if (/^[a-z]{2}$/i.test(text)) {
+    const byCode = ranked((v) => byCountry(v, (_, code) => code?.toLowerCase() === text.toLowerCase()));
+    if (byCode.length > 0) return byCode;
+  }
+  const byName = ranked((v) => byCountry(v, (name) => foldText(name) === folded));
+  if (byName.length > 0) return byName;
+  return ranked((v) => {
+    if (startsWord(v.region_name, folded)) return { rank: 0 };
+    return (
+      byCountry(v, (name) => startsWord(name, folded)) ?? (startsWord(v.group_name, folded) ? { rank: 3 } : undefined)
+    );
+  });
 }
 
-/**
- * An installed model has an update when the manifest's conversion build is newer
- * than the installed one. build is our monotonic revision, so it is the reliable
- * signal; a missing build on either side means "no update known".
- */
-export function hasUpdate(model: InstalledModel, manifest: ModelManifest | undefined): boolean {
-  return manifest?.build !== undefined && model.installed_build !== undefined && manifest.build > model.installed_build;
+const COORDINATES = /^([+-]?\d+(?:[.,]\d+)?)\s*\u00b0?\s*([NS]?)[\s,;]+([+-]?\d+(?:[.,]\d+)?)\s*\u00b0?\s*([EW]?)$/i;
+
+/** Reads "60.17, 24.94", "60,17 24,94" or "33.9 S 18.4 E" as a point; null for anything else. */
+export function parseCoordinates(text: string): GeoPoint | null {
+  const match = COORDINATES.exec(text.trim());
+  if (!match) return null;
+  const degrees = (value: string, side: string, negative: string): number =>
+    Number(value.replace(',', '.')) * (side.toUpperCase() === negative ? -1 : 1);
+  const lat = degrees(match[1], match[2], 'S');
+  const lon = degrees(match[3], match[4], 'W');
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
 }
 
-/** The manifest variant matching an installed model's region (global -> no region). */
+/** The manifest variant an installed model came from: same region, and same hardware variant when it is still published. */
 export function variantForModel(
   model: InstalledModel,
   manifest: ModelManifest | undefined,
 ): ManifestVariant | undefined {
-  return manifest?.variants.find((v) => v.region === model.region);
+  const inRegion = manifest?.variants.filter((v) => v.region === model.region) ?? [];
+  return inRegion.find((v) => v.id === model.variant) ?? inRegion.at(0);
 }
 
-/** Friendly display title for an installed model, e.g. "BirdNET v3.0 · Nordic". */
-export function installedTitle(model: InstalledModel, manifest: ModelManifest | undefined): string {
-  const base = manifest?.name ?? model.id;
-  const region = variantForModel(model, manifest)?.region_name;
-  return region ? `${base} · ${region}` : base;
+/**
+ * Whether birda publishes a newer build of the file a model was installed from.
+ * Builds count up per file; the entry's own build stands in for a variant that
+ * states none. A missing build on either side means no known update.
+ */
+export function hasUpdate(model: InstalledModel, manifest: ModelManifest | undefined): boolean {
+  const latest = variantForModel(model, manifest)?.build ?? manifest?.build;
+  return latest !== undefined && model.installed_build !== undefined && latest > model.installed_build;
 }
