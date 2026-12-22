@@ -9,10 +9,22 @@ import type { Attachment } from 'svelte/attachments';
  * element that opened the dialog. Unmounting an open dialog does not, so when
  * the dialog is removed and focus has fallen to the body, the cleanup returns
  * it to that element.
+ *
+ * The dialog ignores the rest of a double click that began before it opened,
+ * on the button that opened it or in a dialog that was there before.
  */
 export const showModal: Attachment<HTMLDialogElement> = (dialog) => {
   const opener = document.activeElement;
   dialog.showModal();
+  const ignoreRepeat = (event: MouseEvent): void => {
+    if (event.detail > 1) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else {
+      dialog.removeEventListener('click', ignoreRepeat, true);
+    }
+  };
+  dialog.addEventListener('click', ignoreRepeat, true);
   return () => {
     const focused = document.activeElement;
     if (opener instanceof HTMLElement && opener.isConnected && (focused === null || focused === document.body)) {

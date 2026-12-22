@@ -31,51 +31,51 @@
     <div class="w-56 max-w-full">
       <DownloadProgress progress={install.progress} size={variant?.size_bytes} oncancel={actions.cancelInstall} />
     </div>
-  {:else}
-    <div class="flex flex-wrap items-center gap-2">
-      {#if manifest && variant && (!model || hasUpdate(model, manifest))}
+  {/if}
+  <!-- Hidden rather than removed during an install, so the button that started it has the focus again if it fails. -->
+  <div class={install ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
+    {#if manifest && variant && (!model || hasUpdate(model, manifest))}
+      <button
+        class="btn btn-primary btn-sm gap-1.5"
+        disabled={actions.busy}
+        onclick={() => {
+          actions.install(manifest, variant);
+        }}
+      >
+        {#if model}
+          <RefreshCw size={14} />{m.gallery_update()}
+        {:else}
+          <Download size={14} />{m.gallery_install()}
+        {/if}
+      </button>
+    {/if}
+    {#if model}
+      {#if model.is_default}
+        <span class="text-primary flex items-center gap-1.5 px-1 text-sm font-medium">
+          <CircleCheckBig size={15} />{m.gallery_default()}
+        </span>
+      {:else}
         <button
-          class="btn btn-primary btn-sm gap-1.5"
+          class="btn btn-sm"
           disabled={actions.busy}
           onclick={() => {
-            actions.install(manifest, variant);
+            actions.setDefault(model);
           }}
         >
-          {#if model}
-            <RefreshCw size={14} />{m.gallery_update()}
-          {:else}
-            <Download size={14} />{m.gallery_install()}
-          {/if}
+          {m.gallery_setDefault()}
         </button>
       {/if}
-      {#if model}
-        {#if model.is_default}
-          <span class="text-primary flex items-center gap-1.5 px-1 text-sm font-medium">
-            <CircleCheckBig size={15} />{m.gallery_default()}
-          </span>
-        {:else}
-          <button
-            class="btn btn-sm"
-            disabled={actions.busy}
-            onclick={() => {
-              actions.setDefault(model);
-            }}
-          >
-            {m.gallery_setDefault()}
-          </button>
-        {/if}
-        <button
-          class="btn btn-ghost btn-sm btn-square"
-          disabled={actions.busy || model.is_default}
-          aria-label={model.is_default ? m.gallery_removeDisabledDefault() : m.gallery_remove()}
-          title={model.is_default ? m.gallery_removeDisabledDefault() : m.gallery_remove()}
-          onclick={() => {
-            actions.remove(model);
-          }}
-        >
-          <Trash size={15} />
-        </button>
-      {/if}
-    </div>
-  {/if}
+      <button
+        class="btn btn-ghost btn-sm btn-square"
+        disabled={actions.busy || model.is_default}
+        aria-label={model.is_default ? m.gallery_removeDisabledDefault() : m.gallery_remove()}
+        title={model.is_default ? m.gallery_removeDisabledDefault() : m.gallery_remove()}
+        onclick={() => {
+          actions.remove(model);
+        }}
+      >
+        <Trash size={15} />
+      </button>
+    {/if}
+  </div>
 </div>

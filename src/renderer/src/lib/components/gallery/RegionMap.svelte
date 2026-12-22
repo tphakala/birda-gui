@@ -209,6 +209,8 @@
       if (e.originalEvent) onmove();
     }}
     onclick={(e: MapMouseEvent) => {
+      // The second click of a double click: the first one picked the point, or closed a dialog over the map.
+      if (e.originalEvent.detail > 1) return;
       const at = e.lngLat.wrap();
       onpick({ lat: at.lat, lon: at.lng });
     }}

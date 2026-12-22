@@ -98,22 +98,25 @@
     }
   }
 
-  // Report each install that ends once, including one followed after a reload.
-  reportInstallOutcomes((finished) => {
-    const { id } = finished.request;
-    const model = availableModels.find((listed) => listed.id === id)?.name ?? id;
-    if (finished.outcome === 'installed') {
-      installAnnouncement = m.gallery_installedToast({ model });
-      void refreshModels();
-    } else if (finished.outcome === 'cancelled') {
-      installAnnouncement = m.gallery_download_cancelled();
-    } else if (finished.errorCode === 'agreement_required') {
-      // birda's own text asks for a command line flag. The next try reads the terms again.
-      installError = m.gallery_terms_changed({ model });
-    } else {
-      installError = m.settings_models_failedInstall({ modelId: model, error: finished.error ?? '' });
-    }
-  });
+  // Report each install that ends once, including one followed after a reload, on the step that shows it.
+  reportInstallOutcomes(
+    (finished) => {
+      const { id } = finished.request;
+      const model = availableModels.find((listed) => listed.id === id)?.name ?? id;
+      if (finished.outcome === 'installed') {
+        installAnnouncement = m.gallery_installedToast({ model });
+        void refreshModels();
+      } else if (finished.outcome === 'cancelled') {
+        installAnnouncement = m.gallery_download_cancelled();
+      } else if (finished.errorCode === 'agreement_required') {
+        // birda's own text asks for a command line flag. The next try reads the terms again.
+        installError = m.gallery_terms_changed({ model });
+      } else {
+        installError = m.settings_models_failedInstall({ modelId: model, error: finished.error ?? '' });
+      }
+    },
+    () => currentStep === 'model',
+  );
 
   // --- UI Language ---
   let selectedUiLanguage = $state('en');

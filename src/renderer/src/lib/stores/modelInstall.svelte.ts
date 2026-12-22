@@ -111,12 +111,13 @@ export async function startModelInstall(request: ModelInstallRequest, agreedDocu
 
 /**
  * Shows each install outcome once, from a component: one that ended while no
- * component was mounted is shown when one mounts. Call during component init.
+ * component was mounted is shown when one mounts. While ready is false an
+ * outcome waits, for this component or the next one. Call during component init.
  */
-export function reportInstallOutcomes(report: (finished: ModelInstallFinished) => void): void {
+export function reportInstallOutcomes(report: (finished: ModelInstallFinished) => void, ready = () => true): void {
   $effect(() => {
     const finished = modelInstall.lastFinished;
-    if (!finished || finished.seq <= modelInstall.reportedSeq) return;
+    if (!finished || finished.seq <= modelInstall.reportedSeq || !ready()) return;
     modelInstall.reportedSeq = finished.seq;
     report(finished);
   });

@@ -33,6 +33,8 @@ class GalleryStore {
   /** The view that shows. Null until the first load picks one; a later load leaves it alone. */
   tab = $state<'installed' | 'browse' | null>(null);
   loading = $state(false);
+  /** Models are being installed in turn, also in the moment between two of them. */
+  installing = $state(false);
   /** Every model family birda offers. */
   available = $state.raw<AvailableModel[]>([]);
   /** Manifests by family id. A family whose manifest could not be read is in manifestErrors instead. */
@@ -98,8 +100,13 @@ let stops = 0;
  */
 export async function installInTurn(items: { manifest: ModelManifest; variant: ManifestVariant }[]): Promise<void> {
   const before = stops;
-  for (const { manifest, variant } of items) {
-    if (stops !== before || !(await installAccepted(manifest, variant.region))) return;
+  galleryStore.installing = true;
+  try {
+    for (const { manifest, variant } of items) {
+      if (stops !== before || !(await installAccepted(manifest, variant.region))) return;
+    }
+  } finally {
+    galleryStore.installing = false;
   }
 }
 

@@ -58,7 +58,7 @@
 
   const actions: GalleryActions = {
     get busy() {
-      return changing || modelInstall.current !== null;
+      return changing || galleryStore.installing || modelInstall.current !== null;
     },
     install: (source, variant) => void installModels([{ manifest: source, variant }]),
     cancelInstall: stopInstalls,
@@ -130,6 +130,7 @@
   function reload(): void {
     error = null;
     void load();
+    void loadPlaces();
     // A copy, so birda is asked about the place again too.
     if (galleryStore.place) galleryStore.place = { ...galleryStore.place };
   }
@@ -209,13 +210,13 @@
 
     <!-- The install in flight, on both tabs, so it can be followed and cancelled from anywhere in the gallery. -->
     <div class="flex min-w-0 flex-1 items-center gap-3">
-      {#if modelInstall.current}
-        {@const { request, progress } = modelInstall.current}
-        <span class="truncate text-sm font-medium">{titleOf(request.id, request.region)}</span>
+      {#if modelInstall.current !== null || galleryStore.installing}
+        {@const request = modelInstall.current?.request}
+        <span class="truncate text-sm font-medium">{request && titleOf(request.id, request.region)}</span>
         <div class="w-52 shrink-0">
           <DownloadProgress
-            {progress}
-            size={variantFor(request, galleryStore.manifests[request.id])?.size_bytes}
+            progress={modelInstall.current?.progress ?? null}
+            size={request && variantFor(request, galleryStore.manifests[request.id])?.size_bytes}
             oncancel={actions.cancelInstall}
           />
         </div>

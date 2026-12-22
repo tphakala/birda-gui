@@ -42,7 +42,7 @@
     </button>
   </div>
 {:else}
-  <div class="grid gap-3">
+  <div class="grid gap-3 outline-none" tabindex="-1">
     <p class="text-base-content/65 text-sm">{m.gallery_installed_intro()}</p>
     <ul class="border-base-300 rounded-box divide-base-300 divide-y border">
       {#each models as model (model.id)}

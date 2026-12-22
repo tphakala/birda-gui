@@ -43,7 +43,7 @@
   // The open row, by section, since a region can be listed both for the place and under its continent.
   let open = $state.raw<{ section: string; region: string | undefined } | null>(null);
   let pointed = $state<string>();
-  // What the map should move to. A new array moves it again, even to the same bounds.
+  // What the map should move to, if anything. A new array moves it again, even to the same bounds.
   let focus = $state.raw<Bounds | null>(null);
   let list = $state<HTMLElement>();
   let searchField = $state<HTMLInputElement>();
@@ -61,6 +61,12 @@
     if (!answer) return [];
     const covering = answer.regions.flatMap((slug) => regions.find((v) => v.region === slug) ?? []);
     return covering.length > 0 ? covering : worldwide ? [worldwide] : [];
+  });
+  // The open row's region, while that row is listed: a new place, family or search can take it off the list.
+  const selected = $derived.by(() => {
+    const listed =
+      open?.section === 'search' ? results?.map((r) => r.variant) : open?.section === 'place' ? placeVariants : regions;
+    return listed?.find((v) => v.region === open?.region)?.region;
   });
 
   const lookupRequest = latestRequest();
@@ -95,8 +101,6 @@
       } catch (e) {
         if (isLatest()) {
           answer = null;
-          // The place's rows are gone, and with them the one that was open.
-          if (open?.section === 'place') open = null;
           lookupError = failureText(e);
         }
         return;
@@ -112,7 +116,12 @@
     clearTimeout(pause);
     open = { section: 'place', region: best };
     list?.scrollTo({ top: 0 });
-    if (!mapSet && !showRegion(best)) {
+    if (!mapSet) showPlace(place, best);
+  }
+
+  /** Moves the map to the best model for a place, or to the place's surroundings when no region covers it. */
+  function showPlace(place: Place, best: string | undefined): void {
+    if (!showRegion(best)) {
       focus = [place.lon - 15, Math.max(place.lat - 10, -80), place.lon + 15, Math.min(place.lat + 10, 80)];
     }
   }
@@ -136,7 +145,10 @@
     const best = results ? results.at(0)?.variant.region : current?.regions.at(0);
     open = results ? { section: 'search', region: best } : current && { section: 'place', region: best };
     // Moving the map at every key would make it jump around.
-    pause = setTimeout(() => showRegion(best), 400);
+    pause = setTimeout(() => {
+      if (results) showRegion(best);
+      else if (current) showPlace(current.place, best);
+    }, 400);
   }
 
   /** For everything the user chooses here: it also replaces the map move a search has left pending. */
@@ -164,7 +176,8 @@
   function setPlace(place: Place, onMap = false): void {
     query = '';
     setBrowsing(false);
-    mapSet = onMap;
+    mapSet = false;
+    if (onMap) keepMap();
     // A copy, so choosing the current place again asks birda again, such as after a failed lookup.
     galleryStore.place = { ...place };
     // The current place can have an answer already.
@@ -175,8 +188,10 @@
     setPlace(point, true);
   }
 
+  /** The user has set the map, so no move that is still to come applies, also not the one a loading map starts with. */
   function keepMap(): void {
     mapSet = true;
+    focus = null;
     clearTimeout(pause);
   }
 
@@ -273,7 +288,16 @@
       </label>
     </form>
 
-    <div class="list" bind:this={list} tabindex="-1">
+    <!-- A press on the scrollbar, whose target is the list itself, leaves the focus in the search field. -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="list"
+      bind:this={list}
+      tabindex="-1"
+      onmousedown={(e) => {
+        if (e.target === e.currentTarget) e.preventDefault();
+      }}
+    >
       {#if typedPoint}
         <button class="use-point" onclick={useTypedPoint}>
           <LocateFixed size={16} class="text-primary shrink-0" />
@@ -359,7 +383,7 @@
     <RegionMap
       regions={mapped}
       installed={installedRegions}
-      selected={open?.region}
+      {selected}
       highlighted={pointed}
       place={galleryStore.place}
       {focus}
