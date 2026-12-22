@@ -91,7 +91,8 @@ export async function getAudioMetadata(filePath: string): Promise<AudioMeta> {
     const { parseFile } = await import('music-metadata');
     const metadata = await parseFile(filePath, { duration: true, skipCovers: true });
 
-    const comment = metadata.common.comments?.[0]?.text;
+    // ffmpeg writes the comment of a WAV to the DESCRIPTION field of a FLAC or OGG.
+    const comment = metadata.common.comments?.[0]?.text ?? metadata.common.description?.[0];
     const artist = metadata.common.artist ?? metadata.common.albumArtist;
 
     return {
