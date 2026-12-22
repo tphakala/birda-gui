@@ -119,6 +119,12 @@ describe('getAudioMetadata', () => {
     });
   });
 
+  it('finds the AudioMoth comment of a FLAC that also has another comment', async () => {
+    const file = writeFlac('both.flac', { DESCRIPTION: COMMENT, COMMENT: 'site 4, checked' });
+    const { audiomoth } = await getAudioMetadata(file);
+    expect(audiomoth?.recordedAt).toBe('2025-05-14T21:38:05+03:00');
+  });
+
   it('has no metadata for a damaged file', async () => {
     const damaged = chunk('RIFF', Buffer.concat([Buffer.from('WAVE'), chunk('fmt ', Buffer.alloc(8))]));
     expect(await getAudioMetadata(write('damaged.wav', damaged))).toEqual({
