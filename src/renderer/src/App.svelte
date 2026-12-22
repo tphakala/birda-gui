@@ -16,6 +16,7 @@
   import SettingsPage from './pages/SettingsPage.svelte';
   import { appState, catalogChanged, isDark, refreshCatalogStats } from '$lib/stores/app.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
+  import { galleryStore, loadModels, setInstalled } from '$lib/stores/gallery.svelte';
   import { followModelInstalls } from '$lib/stores/modelInstall.svelte';
   import {
     analysisState,
@@ -27,38 +28,32 @@
   import { addLog, type LogEntry } from '$lib/stores/log.svelte';
   import {
     getSettings,
-    listModels,
     startAnalysis,
     cancelAnalysis,
     getAnalysisStatus,
     onAnalysisProgress,
     onAnalysisStatusChanged,
     onLog,
+    onModelInstallFinished,
     onModelsChanged,
     onSetupWizard,
     onShowLicenses,
   } from '$lib/utils/ipc';
   import { setupMenuListeners, isTab } from '$lib/utils/shortcuts';
+  import { followSelectedModel } from '$lib/utils/models';
   import { completedRunNavigation } from '$lib/utils/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { AnalysisResult, AnalysisStatus } from '$shared/types';
   import { COMPLETE_RUN_STATUSES } from '$shared/constants';
 
   let showWizard = $state<boolean | null>(null); // null = loading, true/false = resolved
   let showLicenses = $state(false);
 
-  /** Sync appState.selectedModel from birda CLI's is_default flag. */
-  async function syncDefaultModel(): Promise<void> {
-    try {
-      const models = await listModels();
-      // A joined running analysis has set its own model.
-      if (appState.isAnalysisRunning) return;
-      const defaultModel = models.find((m) => m.is_default);
-      appState.selectedModel = defaultModel?.id ?? '';
-    } catch {
-      // birda may not be available yet
-    }
-  }
+  /** Loads the installed models if they are not known yet; birda may be missing until the user sets its path. */
+  const loadKnownModels = (): void =>
+    void loadModels().catch((e: unknown) => {
+      console.warn('Could not load the installed models:', e);
+    });
 
   // Track which expensive tabs have been visited (lazy keep-alive)
   const visited = $state({ detections: false, map: false, species: false });
@@ -88,7 +83,6 @@
     } catch {
       // proceed with existing state
     }
-    await syncDefaultModel();
     await refreshCatalogStats();
     showWizard = false;
   }
@@ -101,6 +95,16 @@
     if (appState.isAnalysisRunning || appState.pendingConfidence === null) return;
     appState.analysisConfidence = appState.pendingConfidence;
     appState.pendingConfidence = null;
+  });
+
+  // Runs when birda lists its models, and when an analysis ends, so a change made during it applies then.
+  const nextSelection = followSelectedModel();
+  $effect(() => {
+    const models = galleryStore.installedKnown ? galleryStore.installed : null;
+    const running = appState.isAnalysisRunning;
+    untrack(() => {
+      appState.selectedModel = nextSelection(models, appState.selectedModel, running);
+    });
   });
 
   let startPending = false;
@@ -270,7 +274,7 @@
         showWizard = true;
       }
 
-      await syncDefaultModel();
+      loadKnownModels();
       await refreshCatalogStats();
     })();
 
@@ -307,8 +311,15 @@
       }),
       onAnalysisStatusChanged(applyAnalysisStatus),
       followModelInstalls(),
-      onModelsChanged(() => {
+      // However it ended, the install can have changed the list. The main process sends the new one next. When birda
+      // gives it none, the next view that needs the list asks.
+      onModelInstallFinished(() => {
+        galleryStore.installedKnown = false;
+      }),
+      onModelsChanged((models) => {
         appState.namesVersion++;
+        setInstalled(models);
+        loadKnownModels();
       }),
       onLog((entry) => {
         const { level, source, message } = entry as { level: LogEntry['level']; source: string; message: string };

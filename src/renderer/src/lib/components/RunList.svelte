@@ -2,6 +2,7 @@
   import { AudioLines, CircleAlert, CircleSlash, Loader, Trash } from '@lucide/svelte';
   import Modal from '$lib/components/Modal.svelte';
   import { tick } from 'svelte';
+  import { modelName } from '$lib/stores/gallery.svelte';
   import { focusIfLost } from '$lib/utils/dialog';
   import { baseName, formatDate, formatNumber } from '$lib/utils/format';
   import type { RunWithStats } from '$shared/types';
@@ -96,7 +97,7 @@
           >
             <span class="block truncate text-sm font-medium">{baseName(run.source_path)}</span>
             <span class="text-base-content/50 mt-0.5 flex items-center gap-1.5 text-xs">
-              <span class="truncate">{run.model}</span>
+              <span class="truncate" title={modelName(run.model)}>{modelName(run.model)}</span>
               <span class="text-base-content/30">·</span>
               <span class="whitespace-nowrap">
                 {run.detection_count > 0 ? detectionLabel(run.detection_count) : m.runs_noDetections()}

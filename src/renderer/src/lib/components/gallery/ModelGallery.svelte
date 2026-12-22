@@ -135,6 +135,8 @@
     if (galleryStore.place) galleryStore.place = { ...galleryStore.place };
   }
 
+  // The main process sends the new list to every view after each of these changes, if birda gives it one. Asking here
+  // too shows the user why when birda does not.
   async function makeDefault(model: InstalledModel): Promise<void> {
     changing = true;
     error = null;
@@ -166,6 +168,14 @@
       changing = false;
     }
   }
+
+  // birda drops a model from its configuration before it deletes the files. When only that failed, there is nothing
+  // left to remove, so the message moves from the dialog to the page. The list and the error come in any order.
+  $effect(() => {
+    if (!removing || removeError === null || galleryStore.installed.some((model) => model.id === removing?.id)) return;
+    error = removeError;
+    removing = null;
+  });
 </script>
 
 <!-- For when birda has not said anything to show, yet or at all. -->

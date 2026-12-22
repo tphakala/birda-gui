@@ -11,6 +11,7 @@ import {
   regionalVariants,
   replacedFamily,
   searchRegions,
+  splitModelId,
   variantFor,
 } from './logic';
 import type { ModelManifest, ManifestVariant, InstalledModel } from '$shared/types';
@@ -50,6 +51,28 @@ describe('familyOf', () => {
   it('is the registry id, or the name for a model installed before birda recorded one', () => {
     expect(familyOf(installed({ id: 'perch-v2-nordic', registry_id: 'perch-v2' }))).toBe('perch-v2');
     expect(familyOf(installed({ id: 'birdnet-v24' }))).toBe('birdnet-v24');
+  });
+});
+
+describe('splitModelId', () => {
+  const manifests = [
+    manifest([variant({ id: 'fp32' }), variant({ id: 'fp32', region: 'nordic' })]),
+    undefined,
+    manifest([variant({ id: 'fp32', region: 'nordic' })], { id: 'perch-v2' }),
+  ];
+
+  it("finds the family and region in a regional model's id", () => {
+    expect(splitModelId('birdnet-plus-v30-nordic', manifests)).toEqual({
+      family: 'birdnet-plus-v30',
+      region: 'nordic',
+    });
+    expect(splitModelId('perch-v2-nordic', manifests)).toEqual({ family: 'perch-v2', region: 'nordic' });
+  });
+
+  it('takes any other id for a family, also one that only looks like a region', () => {
+    for (const id of ['birdnet-plus-v30', 'birdnet-v24', 'birdnet-plus-v30-mine', '']) {
+      expect(splitModelId(id, manifests)).toEqual({ family: id });
+    }
   });
 });
 

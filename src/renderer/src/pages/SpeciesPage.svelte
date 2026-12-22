@@ -3,6 +3,7 @@
   import { Bird, Download, Plus, Search, Trash, X, Funnel, MapPin } from '@lucide/svelte';
   import CoordinateInput from '$lib/components/CoordinateInput.svelte';
   import { appState, requestTab, speciesListsChanged } from '$lib/stores/app.svelte';
+  import { modelName } from '$lib/stores/gallery.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import {
     fetchSpeciesList,
@@ -14,7 +15,6 @@
     searchByCommonName,
     resolveAllLabels,
   } from '$lib/utils/ipc';
-  import { modelDisplayName } from '$lib/utils/models';
   import { latestRequest } from '$lib/utils/latest';
   import { describeBirdaFailure, speciesFetchProblem } from '$shared/birda-error';
   import { keepIfPresent } from '$lib/utils/selection';
@@ -53,8 +53,8 @@
   let fetchLoading = $state(false);
   let fetchError = $state<string | null>(null);
   let fetchResult = $state<BirdaSpeciesResponse | null>(null);
-  // Display name of the model whose range model was used, when it is not the one requested; '' otherwise.
-  let fetchUsedModelName = $state('');
+  // Id of the model whose range model was used, when it is not the one requested; '' otherwise.
+  let fetchUsedModel = $state('');
   let fetchListName = $state('');
 
   // --- Custom list modal state ---
@@ -156,7 +156,7 @@
     fetchLoading = false;
     fetchError = null;
     fetchResult = null;
-    fetchUsedModelName = '';
+    fetchUsedModel = '';
     fetchListName = '';
     showFetchModal = true;
   }
@@ -185,12 +185,8 @@
     try {
       const result = await fetchSpeciesList(request);
       if (seq !== fetchSeq) return;
-      // Another model's range model was used: name it, the id until looked up.
-      const usedModel = result.model_used && result.model_used !== request.model ? result.model_used : '';
-      const usedName = usedModel ? await modelDisplayName(usedModel) : '';
-      if (seq !== fetchSeq) return;
       fetchResult = result;
-      fetchUsedModelName = usedName;
+      fetchUsedModel = result.model_used && result.model_used !== request.model ? result.model_used : '';
       // Auto-generate a default name
       fetchListName = m.species_fetch_defaultName({
         lat: request.latitude.toFixed(2),
@@ -579,9 +575,9 @@
             <div class="text-sm font-medium">
               {m.species_fetch_resultCount({ count: String(fetchResult.species_count) })}
             </div>
-            {#if fetchUsedModelName}
+            {#if fetchUsedModel}
               <div class="text-base-content/60 mt-1 text-xs">
-                {m.species_fetch_usedModel({ model: fetchUsedModelName })}
+                {m.species_fetch_usedModel({ model: modelName(fetchUsedModel) })}
               </div>
             {/if}
             <div class="mt-2 max-h-48 overflow-y-auto">

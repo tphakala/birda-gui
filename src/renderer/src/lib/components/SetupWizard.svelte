@@ -11,18 +11,16 @@
     ChevronLeft,
   } from '@lucide/svelte';
   import {
-    checkBirda,
     setSettings,
     openExecutableDialog,
-    listModels,
-    listAvailableModels,
     getAvailableLanguages,
     getSettings,
     getSystemLocale,
   } from '$lib/utils/ipc';
-  import type { InstalledModel, AvailableModel, BirdaCheckResponse } from '$shared/types';
   import { BIRDA_RELEASES_URL } from '$shared/constants';
   import { onMount, untrack } from 'svelte';
+  import { appState, refreshBirdaStatus } from '$lib/stores/app.svelte';
+  import { familyName, galleryStore, loadModels, refreshInstalled, reloadModels } from '$lib/stores/gallery.svelte';
   import { modelInstall, reportInstallOutcomes } from '$lib/stores/modelInstall.svelte';
   import { keepFocus } from '$lib/utils/dialog';
   import { latestRequest } from '$lib/utils/latest';
@@ -55,42 +53,38 @@
   }
 
   // --- birda CLI ---
-  let birdaStatus = $state<BirdaCheckResponse | null>(null);
-  let birdaPath = $state('');
-
-  async function checkCli() {
-    birdaStatus = null;
-    try {
-      if (birdaPath) {
-        await setSettings({ birda_path: birdaPath });
-      }
-      birdaStatus = await checkBirda();
-    } catch (e) {
-      birdaStatus = { available: false, error: (e as Error).message };
-    }
-  }
+  const birdaStatus = $derived(appState.birdaStatus);
 
   async function browseBirdaPath() {
     const path = await openExecutableDialog();
     if (!path) return;
-    birdaPath = path;
-    await checkCli();
+    // Shows that a check is running.
+    appState.birdaStatus = null;
+    try {
+      await setSettings({ birda_path: path });
+    } catch (e) {
+      appState.birdaStatus = { available: false, error: (e as Error).message };
+      return;
+    }
+    await refreshBirdaStatus();
+    // Those known so far are of the birda that was used before.
+    await getModels(reloadModels);
   }
 
   // --- Models ---
-  let installedModels = $state<InstalledModel[]>([]);
-  let availableModels = $state<AvailableModel[]>([]);
   // The install in flight, whichever window or component started it.
   const installing = $derived(modelInstall.current?.request.id ?? null);
   let installAnnouncement = $state('');
+  const modelsMissing = $derived(galleryStore.available.length === 0 || !galleryStore.installedKnown);
+  // Shows only while something is missing: the main process can send the list after a question that failed.
   let modelsError = $state<string | null>(null);
   // Apart from modelsError, which loading the models clears: an install can have failed before the wizard opened.
   let installError = $state<string | null>(null);
 
-  async function refreshModels() {
+  async function getModels(load = loadModels) {
     modelsError = null;
     try {
-      [installedModels, availableModels] = await Promise.all([listModels(), listAvailableModels()]);
+      await load();
     } catch (e) {
       modelsError = (e as Error).message;
     }
@@ -99,11 +93,11 @@
   // Report each install that ends once, including one followed after a reload, on the step that shows it.
   reportInstallOutcomes(
     (finished) => {
-      const { id } = finished.request;
-      const model = availableModels.find((listed) => listed.id === id)?.name ?? id;
+      const model = familyName(finished.request.id);
       if (finished.outcome === 'installed') {
         installAnnouncement = m.gallery_installedToast({ model });
-        void refreshModels();
+        // The main process sends the list too, if birda gives it one. Asking shows why when birda does not.
+        void getModels(refreshInstalled);
       } else if (finished.outcome === 'cancelled') {
         installAnnouncement = m.gallery_download_cancelled();
       } else if (finished.errorCode === 'agreement_required') {
@@ -154,8 +148,9 @@
     }
 
     // Pre-fetch data for later steps
-    await checkCli();
-    await refreshModels();
+    appState.birdaStatus = null;
+    await refreshBirdaStatus();
+    await getModels();
   });
 
   // Entering the model step loads the models if they are still missing, and the language step always loads its
@@ -165,7 +160,7 @@
     const step = currentStep;
     if (!birdaStatus?.available) return;
     untrack(() => {
-      if (step === 'model' && availableModels.length === 0) void refreshModels();
+      if (step === 'model' && modelsMissing) void getModels();
       if (step === 'language') void loadLanguages();
     });
   });
@@ -356,7 +351,7 @@
         </div>
 
         <div class="sr-only" aria-live="polite">{installAnnouncement}</div>
-        {#each [installError, modelsError] as message, i (i)}
+        {#each [installError, modelsMissing ? modelsError : null] as message, i (i)}
           {#if message}
             <div role="alert" class="alert alert-error mt-4">
               <span class="text-sm">{message}</span>
@@ -364,17 +359,17 @@
           {/if}
         {/each}
 
-        {#if installedModels.length > 0}
+        {#if galleryStore.installed.length > 0}
           <div class="alert alert-success mt-4">
             <CircleCheckBig size={16} />
-            <span class="text-sm">{m.wizard_model_hasModels({ count: String(installedModels.length) })}</span>
+            <span class="text-sm">{m.wizard_model_hasModels({ count: String(galleryStore.installed.length) })}</span>
           </div>
         {/if}
 
         <div class="mt-6">
           <ClassicCatalog
-            installed={installedModels}
-            available={availableModels}
+            installed={galleryStore.installed}
+            available={galleryStore.available}
             onstart={() => {
               installError = null;
             }}
@@ -384,7 +379,7 @@
           />
         </div>
 
-        {#if availableModels.length === 0 && !modelsError}
+        {#if galleryStore.available.length === 0 && !modelsError}
           {#if !birdaStatus?.available}
             <div role="alert" class="alert alert-warning mt-4">
               <CircleX size={16} />
@@ -405,7 +400,7 @@
           </button>
           <button
             onclick={nextStep}
-            disabled={installedModels.length === 0 || installing !== null}
+            disabled={galleryStore.installed.length === 0 || installing !== null}
             title={installing !== null ? m.settings_models_installing() : undefined}
             class="btn btn-primary gap-1"
           >
