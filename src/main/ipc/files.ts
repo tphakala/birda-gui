@@ -94,7 +94,7 @@ export async function getAudioMetadata(filePath: string): Promise<AudioMeta> {
     // ffmpeg writes the comment of a WAV to the DESCRIPTION field of a FLAC or OGG, which can have a COMMENT as well.
     const { comments = [], description = [] } = metadata.common;
     const texts = [...comments.map((c) => c.text), ...description];
-    const comment = texts.find((text) => text?.includes('Recorded at ')) ?? texts[0];
+    const comment = texts.find((text) => text && /Recorded at \d{2}:\d{2}:\d{2} /.test(text)) ?? texts[0];
     const artist = metadata.common.artist ?? metadata.common.albumArtist;
 
     return {

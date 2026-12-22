@@ -120,7 +120,7 @@ describe('getAudioMetadata', () => {
   });
 
   it('finds the AudioMoth comment of a FLAC that also has another comment', async () => {
-    const file = writeFlac('both.flac', { DESCRIPTION: COMMENT, COMMENT: 'site 4, checked' });
+    const file = writeFlac('both.flac', { DESCRIPTION: COMMENT, COMMENT: 'Recorded at site 4, checked' });
     const { audiomoth } = await getAudioMetadata(file);
     expect(audiomoth?.recordedAt).toBe('2025-05-14T21:38:05+03:00');
   });
