@@ -235,6 +235,9 @@ export async function downloadCudaLibs(
 
     const downloadUrl = `https://github.com/${BIRDA_REPO}/releases/download/v${version}/${assetName}`;
     const cudaDir = getCudaLibsDir();
+    // A cancel that comes with the manifest's last byte is too late to fail
+    // that request, and must not cost the installed libraries.
+    signal.throwIfAborted();
     // Start from an empty directory: a download is only offered when the
     // installed libraries do not match the bundled CLI version, and extracting
     // over them would leave files from the old release behind.

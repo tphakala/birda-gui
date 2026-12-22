@@ -6,14 +6,22 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ port: 0, userData: '' }));
+const h = vi.hoisted(() => ({
+  port: 0,
+  userData: '',
+  // Sees each response before the code under test does.
+  seeResponse: vi.fn<(res: http.IncomingMessage) => void>(),
+}));
 
 vi.mock('electron', () => ({ app: { getPath: () => h.userData, getGPUInfo: vi.fn() } }));
 // Node's own client, sent to the test server instead of the host in the address.
 vi.mock('node:https', () => ({
   default: {
     get: (url: string, options: http.RequestOptions, onResponse: (res: http.IncomingMessage) => void) =>
-      http.get({ ...options, host: '127.0.0.1', port: h.port, path: new URL(url).pathname }, onResponse),
+      http.get({ ...options, host: '127.0.0.1', port: h.port, path: new URL(url).pathname }, (res) => {
+        h.seeResponse(res);
+        onResponse(res);
+      }),
   },
 }));
 
@@ -126,6 +134,20 @@ describe('with a download server', () => {
 
     expect(cancelDownload()).toBe(true);
     await expectCancelled(outcome);
+  });
+
+  it('keeps the installed libraries when the cancel comes with the last byte of the manifest', async () => {
+    const installed = path.join(getCudaLibsDir(), 'libcublas.so');
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    fs.mkdirSync(getCudaLibsDir(), { recursive: true });
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    fs.writeFileSync(installed, '');
+    sent = new Map([['manifest.json', all]]);
+    h.seeResponse.mockImplementationOnce((res) => res.once('end', cancelDownload));
+    await expectCancelled(download(vi.fn()));
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    expect(fs.existsSync(installed)).toBe(true);
+    expect(requested).toEqual(['manifest.json']);
   });
 
   it('still cancels when the last byte has come', async () => {
