@@ -92,6 +92,17 @@ describe('regionalVariants', () => {
     expect(result.map((v) => v.id)).toEqual(['fp32']);
     expect(regionalVariants(undefined)).toEqual([]);
   });
+
+  it('lists regions by continent and then name, as birda does', () => {
+    const result = regionalVariants(
+      manifest([
+        variant({ id: 'fp32', region: 'himalaya', region_name: 'Himalaya', group_order: 1 }),
+        variant({ id: 'fp32', region: 'central-india', region_name: 'Central India', group_order: 1 }),
+        variant({ id: 'fp32', region: 'nordic', region_name: 'Nordic', group_order: 0 }),
+      ]),
+    );
+    expect(result.map((v) => v.region)).toEqual(['nordic', 'central-india', 'himalaya']);
+  });
 });
 
 describe('globalVariant', () => {
@@ -219,14 +230,28 @@ describe('hasUpdate', () => {
   );
 
   it("compares with the installed region's own build, not the manifest's", () => {
-    expect(hasUpdate(installed({ id: 'm', region: 'nordic', installed_build: 1 }), published)).toBe(true);
-    expect(hasUpdate(installed({ id: 'm', region: 'nordic', installed_build: 2 }), published)).toBe(false);
-    expect(hasUpdate(installed({ id: 'm', installed_build: 1 }), published)).toBe(false);
+    const current = { id: 'm', installed_version: published.version };
+    expect(hasUpdate(installed({ ...current, region: 'nordic', installed_build: 1 }), published)).toBe(true);
+    expect(hasUpdate(installed({ ...current, region: 'nordic', installed_build: 2 }), published)).toBe(false);
+    expect(hasUpdate(installed({ ...current, installed_build: 1 }), published)).toBe(false);
   });
 
   it('uses the manifest build for a variant that states none', () => {
     const entry = manifest([variant({ id: 'global' })], { build: 3 });
     expect(hasUpdate(installed({ id: 'm', installed_build: 2 }), entry)).toBe(true);
+  });
+
+  it('offers a newer version even when its builds start over', () => {
+    const entry = manifest([variant({ id: 'fp32', region: 'nordic', build: 1 })], { version: '3.0.10' });
+    const nordic = { id: 'm', region: 'nordic', installed_build: 2 };
+    expect(hasUpdate(installed({ ...nordic, installed_version: '3.0.9' }), entry)).toBe(true);
+    expect(hasUpdate(installed({ ...nordic, installed_version: '3.0-preview3.1' }), entry)).toBe(true);
+    expect(hasUpdate(installed({ ...nordic, installed_version: '3.0.10' }), entry)).toBe(false);
+  });
+
+  it('offers no older version, whatever its build', () => {
+    const entry = manifest([variant({ id: 'fp32', build: 2 })], { version: '3.0.1' });
+    expect(hasUpdate(installed({ id: 'm', installed_version: '3.0.2', installed_build: 1 }), entry)).toBe(false);
   });
 
   it('knows of no update when a build is missing', () => {

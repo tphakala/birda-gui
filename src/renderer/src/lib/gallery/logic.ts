@@ -26,6 +26,7 @@ export function foldText(s: string): string {
  * Collapse hardware variants (fp32/fp16/...) to one entry per region. birda
  * auto-selects the hardware variant at install time, so the gallery installs by
  * region only; the manifest's default_variant is the preferred representative.
+ * They come in birda's order (`ModelEntry::regions`): by continent, then by name.
  */
 export function regionalVariants(manifest: ModelManifest | undefined): (ManifestVariant & { region: string })[] {
   const byRegion = new Map<string, ManifestVariant & { region: string }>();
@@ -34,7 +35,10 @@ export function regionalVariants(manifest: ModelManifest | undefined): (Manifest
     if (!byRegion.has(v.region) || v.id === manifest?.default_variant)
       byRegion.set(v.region, { ...v, region: v.region });
   }
-  return [...byRegion.values()];
+  const nameOf = (v: ManifestVariant): string => v.region_name ?? '';
+  return [...byRegion.values()].sort(
+    (a, b) => a.group_order - b.group_order || Number(nameOf(a) > nameOf(b)) - Number(nameOf(a) < nameOf(b)),
+  );
 }
 
 /**
@@ -163,11 +167,18 @@ export function parseCoordinates(text: string): GeoPoint | null {
 }
 
 /**
- * Whether birda publishes a newer build of the file a model was installed from.
- * Builds count up per file; the entry's own build stands in for a variant that
- * states none. A missing build on either side means no known update.
+ * Whether birda publishes a newer version of an installed model, or a newer build
+ * of the same version, which is how birda's docs/json-output.md says to tell. A
+ * build is only comparable within one version. The entry's own build stands in for
+ * a variant that states none, and a build missing on either side means no known
+ * update.
  */
 export function hasUpdate(model: InstalledModel, manifest: ModelManifest | undefined): boolean {
+  if (manifest && model.installed_version !== undefined) {
+    // Numeric, so 3.0.10 comes after 3.0.9.
+    const newer = manifest.version.localeCompare(model.installed_version, 'en', { numeric: true });
+    if (newer !== 0) return newer > 0;
+  }
   const latest = variantFor(model, manifest)?.build ?? manifest?.build;
   return latest !== undefined && model.installed_build !== undefined && latest > model.installed_build;
 }
