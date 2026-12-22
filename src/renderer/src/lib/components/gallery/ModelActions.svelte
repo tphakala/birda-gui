@@ -2,7 +2,6 @@
   import DownloadProgress from './DownloadProgress.svelte';
   import { CircleCheckBig, Download, RefreshCw, Trash } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { focusIfLost } from '$lib/utils/dialog';
   import { hasUpdate } from '$lib/gallery/logic';
   import { installOf } from '$lib/stores/modelInstall.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
@@ -24,23 +23,10 @@
   } = $props();
 
   const install = $derived(manifest && installOf(manifest.id, variant?.region));
-
-  // Which buttons there are changes when an install starts or ends and when the
-  // default changes. When the focused one goes, the group takes the focus.
-  let group = $state<HTMLElement>();
-  let hadFocus = false;
-  const buttons = $derived([install !== null, model?.id, model?.is_default].join());
-  $effect.pre(() => {
-    const _buttons = buttons; // re-run when the buttons change
-    hadFocus = group?.contains(document.activeElement) ?? false;
-  });
-  $effect(() => {
-    const _buttons = buttons; // re-run when the buttons change
-    if (hadFocus) focusIfLost(group);
-  });
 </script>
 
-<div bind:this={group} role="group" tabindex="-1" class="outline-none">
+<!-- Its buttons change with what can be done; keepFocus gives the group the focus when the focused one goes. -->
+<div role="group" tabindex="-1" class="outline-none">
   {#if install}
     <div class="w-56 max-w-full">
       <DownloadProgress progress={install.progress} size={variant?.size_bytes} oncancel={actions.cancelInstall} />

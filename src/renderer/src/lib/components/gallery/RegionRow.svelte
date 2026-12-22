@@ -62,6 +62,7 @@
 <li
   class="row"
   class:open
+  tabindex="-1"
   onpointerenter={() => {
     onpoint(true);
   }}
@@ -122,7 +123,7 @@
   </div>
 
   {#if open}
-    <div class="detail" id={detailId}>
+    <div class="detail" id={detailId} tabindex="-1">
       <ModelActions {manifest} {variant} {model} {actions} />
       {#if core.length > 0 || partial.length > 0}
         <dl class="countries">
@@ -145,6 +146,12 @@
 <style>
   .row {
     border-top: 1px solid var(--color-base-300);
+  }
+
+  /* They only hold the focus for a control in them that is gone. */
+  .row,
+  .detail {
+    outline: none;
   }
 
   .row:hover {

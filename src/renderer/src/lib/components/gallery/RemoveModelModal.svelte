@@ -30,7 +30,8 @@
   aria-labelledby="remove-modal-title"
   aria-describedby="remove-modal-body"
 >
-  <div class="modal-box">
+  <!-- Has the focus while the buttons are disabled. -->
+  <div class="modal-box outline-none" tabindex="-1">
     <h3 id="remove-modal-title" class="text-base font-semibold">
       {m.gallery_confirmRemove_title({ model: modelName })}
     </h3>

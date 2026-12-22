@@ -6,6 +6,7 @@
   import type { ModelTerms } from '$shared/model-terms';
   import { acceptTerms, installAccepted } from '$lib/stores/gallery.svelte';
   import { modelInstall } from '$lib/stores/modelInstall.svelte';
+  import { keepFocus } from '$lib/utils/dialog';
   import { getModelManifest } from '$lib/utils/ipc';
   import { latestRequest } from '$lib/utils/latest';
   import * as m from '$paraglide/messages';
@@ -79,11 +80,11 @@
   }
 </script>
 
-<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+<div class="grid grid-cols-1 gap-4 md:grid-cols-2" {@attach keepFocus}>
   {#each available as model (model.id)}
     {@const isInstalled = installedIds.has(model.id)}
     {@const isInstalling = installing === model.id}
-    <div class="card border-base-300 bg-base-200 border">
+    <div class="card border-base-300 bg-base-200 border outline-none" tabindex="-1">
       <div class="card-body gap-3 p-4">
         <div class="flex items-start gap-3">
           <FamilyLogo id={model.id} class="size-10" />

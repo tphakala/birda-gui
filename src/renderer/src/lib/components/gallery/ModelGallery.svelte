@@ -10,6 +10,7 @@
   import ClassicCatalog from '../ClassicCatalog.svelte';
   import { RefreshCw, X } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
+  import { keepFocus } from '$lib/utils/dialog';
   import { removeModel, setDefaultModel } from '$lib/utils/ipc';
   import { familyOf, hasUpdate, regionalVariants, variantFor } from '$lib/gallery/logic';
   import { coverageColorMatrix, mapColors } from '$lib/gallery/mapStyle';
@@ -177,7 +178,13 @@
   </div>
 {/snippet}
 
-<div class="flex min-h-0 flex-1 flex-col gap-3" style:--map-covered={colors.covered} style:--map-partly={colors.zone}>
+<div
+  class="flex min-h-0 flex-1 flex-col gap-3 outline-none"
+  style:--map-covered={colors.covered}
+  style:--map-partly={colors.zone}
+  tabindex="-1"
+  {@attach keepFocus}
+>
   <!-- The filter every CoverageMap on the page refers to. -->
   <svg class="absolute size-0" aria-hidden="true">
     <filter id="coverage-colors" color-interpolation-filters="sRGB">
@@ -185,7 +192,7 @@
     </filter>
   </svg>
 
-  <div class="flex min-h-10 items-center gap-3">
+  <div class="flex min-h-10 items-center gap-3 outline-none" tabindex="-1">
     <div class="tabs tabs-box tabs-sm" role="radiogroup" aria-label={m.gallery_view_label()}>
       <label class="tab gap-1.5">
         <input type="radio" name="gallery-view" value="installed" bind:group={galleryStore.tab} />

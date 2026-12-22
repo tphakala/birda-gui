@@ -46,6 +46,7 @@
   // What the map should move to. A new array moves it again, even to the same bounds.
   let focus = $state.raw<Bounds | null>(null);
   let list = $state<HTMLElement>();
+  let searchField = $state<HTMLInputElement>();
 
   /** birda's last answer: the regions it lists for a place in a family, best first. */
   let answer = $state.raw<{ family: string; place: Place; regions: string[] } | null>(null);
@@ -254,6 +255,7 @@
           placeholder={m.gallery_search_placeholder()}
           aria-label={m.gallery_search_placeholder()}
           bind:value={() => query, search}
+          bind:this={searchField}
         />
         {#if query}
           <button
@@ -262,6 +264,7 @@
             aria-label={m.gallery_search_clear()}
             onclick={() => {
               search('');
+              searchField?.focus();
             }}
           >
             <X size={14} />
@@ -270,7 +273,7 @@
       </label>
     </form>
 
-    <div class="list" bind:this={list}>
+    <div class="list" bind:this={list} tabindex="-1">
       {#if typedPoint}
         <button class="use-point" onclick={useTypedPoint}>
           <LocateFixed size={16} class="text-primary shrink-0" />
@@ -398,6 +401,7 @@
   .list {
     container-type: inline-size;
     overflow-y: auto;
+    outline: none;
     scrollbar-width: thin;
   }
 
