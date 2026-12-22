@@ -16,13 +16,14 @@ export type TextBlock =
   | { kind: 'paragraph'; text: string }
   | { kind: 'verbatim'; text: string };
 
-// Emphasis marks, and links reduced to their text with the address after it.
+// Emphasis marks, and links reduced to their text with the address after it. A link's parts exclude
+// the character a link starts with, so the search does not run to the end of the text from each one.
 const plain = (text: string): string =>
   text
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label: string, url: string) =>
+    .replace(/\[([^[\]]+)\]\(([^)\s[]+)\)/g, (_, label: string, url: string) =>
       label === url ? label : `${label} (${url})`,
     )
-    .replace(/<(https?:[^>\s]+)>/g, '$1')
+    .replace(/<(https?:[^<>\s]+)>/g, '$1')
     .replace(/(\*\*|__|`)(.+?)\1/g, '$2')
     .trim();
 

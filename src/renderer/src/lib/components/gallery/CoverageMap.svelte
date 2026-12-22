@@ -5,22 +5,22 @@
   const { family, region, regionName }: { family: string; region: string; regionName: string } = $props();
 
   const src = $derived(`birda-map://${family}/${encodeURIComponent(region)}`);
-  let loadedSrc = $state('');
-  let failedSrc = $state('');
+  // Starts over with each address, so one that failed is tried again when it comes back.
+  let image = $derived<{ src: string; state?: 'loaded' | 'failed' }>({ src });
 </script>
 
 <span class="coverage">
-  {#if failedSrc === src}
+  {#if image.state === 'failed'}
     <MapIcon size={18} class="opacity-40" aria-label={m.gallery_coverage_unavailable()} />
   {:else}
     <img
-      {src}
+      src={image.src}
       alt={m.gallery_coverage_alt({ region: regionName })}
       loading="lazy"
       decoding="async"
-      class:loaded={loadedSrc === src}
-      onload={() => (loadedSrc = src)}
-      onerror={() => (failedSrc = src)}
+      class:loaded={image.state === 'loaded'}
+      onload={() => (image = { src, state: 'loaded' })}
+      onerror={() => (image = { src, state: 'failed' })}
     />
   {/if}
 </span>

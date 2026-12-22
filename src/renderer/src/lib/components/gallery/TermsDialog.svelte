@@ -18,7 +18,10 @@
   const required = $derived(requiredDocuments(terms.documents));
   // What the user has to read comes first, and shows first.
   const documents = $derived([...required, ...(terms.documents ?? []).filter((doc) => !doc.requires_agreement)]);
-  let current = $derived(required.at(0));
+  // Without one, the first that is more than the link to the license above.
+  let current = $derived(
+    required.at(0) ?? documents.find((doc) => doc.sha256 !== undefined || doc.url !== terms.license.url),
+  );
   let agreed = $state(false);
 
   // Kept while the dialog is open, so going back to a document does not download it again.

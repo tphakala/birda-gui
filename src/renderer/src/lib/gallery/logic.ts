@@ -159,8 +159,12 @@ const COORDINATES = /^([+-]?\d+(?:[.,]\d+)?)\s*\u00b0?\s*([NS]?)[\s,;]+([+-]?\d+
 export function parseCoordinates(text: string): GeoPoint | null {
   const match = COORDINATES.exec(text.trim());
   if (!match) return null;
-  const degrees = (value: string, side: string, negative: string): number =>
-    Number(value.replace(',', '.')) * (side.toUpperCase() === negative ? -1 : 1);
+  // A letter says which side it is, also after a minus: "-33.9 S" is south.
+  const degrees = (value: string, side: string, negative: string): number => {
+    const number = Number(value.replace(',', '.'));
+    if (!side) return number;
+    return side.toUpperCase() === negative ? -Math.abs(number) : Math.abs(number);
+  };
   const lat = degrees(match[1], match[2], 'S');
   const lon = degrees(match[3], match[4], 'W');
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;

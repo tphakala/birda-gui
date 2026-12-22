@@ -99,9 +99,22 @@ describe('readDocument', () => {
     expect(readDocument('```\nlost?')).toEqual([{ kind: 'verbatim', text: 'lost?' }]);
   });
 
+  // Up to 256 KB, the largest document the main process returns. It takes a few milliseconds.
+  it.each(['[', '[a](', '<https:'])(
+    'reads a document full of unfinished links (%s) without stalling',
+    (part) => {
+      const text = part.repeat(256_000 / part.length);
+      expect(readDocument(text)).toEqual([{ kind: 'paragraph', text }]);
+    },
+    2000,
+  );
+
   it('shows where a link goes, and markup as plain text', () => {
     expect(readDocument('See [the site](https://x.org) and <https://y.org>, `code`, <b>bold</b>.')).toEqual([
       { kind: 'paragraph', text: 'See the site (https://x.org) and https://y.org, code, <b>bold</b>.' },
+    ]);
+    expect(readDocument('[Bird](https://en.wikipedia.org/wiki/Bird_(animal)) and [a](https://x.org/a]b)')).toEqual([
+      { kind: 'paragraph', text: 'Bird (https://en.wikipedia.org/wiki/Bird_(animal)) and a (https://x.org/a]b)' },
     ]);
   });
 });

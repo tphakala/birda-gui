@@ -222,6 +222,9 @@ describe('parseCoordinates', () => {
     ['-33.9; -58.4', -33.9, -58.4],
     ['33.9° S 18.4° E', -33.9, 18.4],
     ['41 n, 87.6 w', 41, -87.6],
+    ['-33.9 S 18.4 E', -33.9, 18.4],
+    ['41 N -87.6 W', 41, -87.6],
+    ['-60 N -10 E', 60, 10],
   ])('reads %s', (text, lat, lon) => {
     expect(parseCoordinates(text)).toEqual({ lat, lon });
   });
