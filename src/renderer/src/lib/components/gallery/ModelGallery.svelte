@@ -173,9 +173,11 @@
   <div class="grid flex-1 place-items-center py-12">
     {#if galleryStore.loading}
       <span class="loading loading-spinner" role="status" aria-label={m.common_loading()}></span>
-    {:else}
-      <button class="btn btn-sm" onclick={reload}>{m.gallery_error_retry()}</button>
     {/if}
+    <!-- Hidden rather than removed while loading, so it has the focus again if that fails. -->
+    <button class={galleryStore.loading ? 'hidden' : 'btn btn-sm'} disabled={galleryStore.loading} onclick={reload}>
+      {m.gallery_error_retry()}
+    </button>
   </div>
 {/snippet}
 
@@ -247,7 +249,7 @@
   {/if}
   <div class="sr-only" aria-live="polite">{announcement}</div>
 
-  {#if galleryStore.available.length === 0 && galleryStore.loading}
+  {#if galleryStore.available.length === 0 && galleryStore.installed.length === 0}
     {@render nothing()}
   {:else if galleryStore.tab === 'installed'}
     <InstalledView {actions} />

@@ -107,9 +107,11 @@
       <span class="text-primary flex items-center gap-1 pe-1 text-xs font-medium">
         <CircleCheckBig size={14} />{model.is_default ? m.gallery_default() : m.gallery_installedBadge()}
       </span>
-    {:else if !model && !open}
+    {/if}
+    {#if !model && !open}
+      <!-- Hidden rather than removed during an install, like the buttons in ModelActions. -->
       <button
-        class="btn btn-ghost btn-sm btn-square"
+        class={install ? 'hidden' : 'btn btn-ghost btn-sm btn-square'}
         disabled={actions.busy}
         aria-label={m.gallery_install_named({ model: name })}
         title={m.gallery_install_named({ model: name })}

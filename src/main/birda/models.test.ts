@@ -175,10 +175,24 @@ describe('installModel with documents to agree to', () => {
           setImmediate(cancelInstall);
         }),
     );
-    const install = installModel({ id: 'birdnet' }, ['current']).catch((e: unknown) => e);
-    const waiting = new Promise((resolve) => setTimeout(resolve, 500, 'still reading the manifest'));
-    expect(await Promise.race([install, waiting])).toBeInstanceOf(ModelInstallCancelledError);
+    await expect(installModel({ id: 'birdnet' }, ['current'])).rejects.toBeInstanceOf(ModelInstallCancelledError);
     expect(spawned.children).toHaveLength(0);
+  });
+
+  it('stops the install itself once the manifest has been read', async () => {
+    const install = installModel({ id: 'birdnet' }, ['current']);
+    const child = await spawnedChild();
+    cancelInstall();
+    expect(child.killCalls).toEqual(['SIGTERM']);
+    child.exit(null, 'SIGTERM');
+    await expect(install).rejects.toBeInstanceOf(ModelInstallCancelledError);
+  });
+
+  it('does not read the manifest when Stop came before', async () => {
+    const install = installModel({ id: 'birdnet' }, ['current']);
+    cancelInstall();
+    await expect(install).rejects.toBeInstanceOf(ModelInstallCancelledError);
+    expect(birdaPrints).not.toHaveBeenCalled();
   });
 });
 

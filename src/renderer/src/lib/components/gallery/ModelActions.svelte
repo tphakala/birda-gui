@@ -23,10 +23,15 @@
   } = $props();
 
   const install = $derived(manifest && installOf(manifest.id, variant?.region));
+
+  /** The first click can put another model's button, or Stop, under the pointer; the second one is not meant for it. */
+  function ignoreRepeat(event: MouseEvent): void {
+    if (event.detail > 1) event.stopPropagation();
+  }
 </script>
 
 <!-- Its buttons change with what can be done; keepFocus gives the group the focus when the focused one goes. -->
-<div role="group" tabindex="-1" class="outline-none">
+<div role="group" tabindex="-1" class="outline-none" onclickcapture={ignoreRepeat}>
   {#if install}
     <div class="w-56 max-w-full">
       <DownloadProgress progress={install.progress} size={variant?.size_bytes} oncancel={actions.cancelInstall} />

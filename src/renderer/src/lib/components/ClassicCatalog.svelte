@@ -21,7 +21,7 @@
   interface Props {
     installed: InstalledModel[];
     available: AvailableModel[];
-    /** Called when an install is about to start, so the parent can clear an earlier error. */
+    /** Called when the user asks for an install, so the parent can clear an earlier error. */
     onstart?: () => void;
     /** Called with a message when an install cannot start, because birda could not read the model's terms. */
     onfail?: (message: string) => void;
@@ -46,6 +46,7 @@
 
   async function askTerms(model: AvailableModel): Promise<void> {
     const isLatest = termsRequest();
+    onstart?.();
     let terms: ModelTerms | undefined;
     let reason = '';
     try {
@@ -74,7 +75,6 @@
 
   function install(terms: ModelTerms): void {
     asked = null;
-    onstart?.();
     acceptTerms(terms);
     void installAccepted(terms);
   }
@@ -109,13 +109,19 @@
               <CircleCheckBig size={10} />
               {m.settings_models_installedBadge()}
             </span>
-          {:else if isInstalling}
-            <span class="text-primary flex items-center gap-1.5 text-xs">
-              <Loader size={12} class="motion-safe:animate-spin" />
-              {m.settings_models_installing()}
-            </span>
           {:else}
-            <button onclick={() => askTerms(model)} disabled={installing !== null} class="btn btn-primary btn-xs gap-1">
+            {#if isInstalling}
+              <span class="text-primary flex items-center gap-1.5 text-xs">
+                <Loader size={12} class="motion-safe:animate-spin" />
+                {m.settings_models_installing()}
+              </span>
+            {/if}
+            <!-- Hidden rather than removed during its install, so it has the focus again if that fails. -->
+            <button
+              onclick={() => askTerms(model)}
+              disabled={installing !== null}
+              class={isInstalling ? 'hidden' : 'btn btn-primary btn-xs gap-1'}
+            >
               <Download size={12} />
               {m.settings_models_install()}
             </button>

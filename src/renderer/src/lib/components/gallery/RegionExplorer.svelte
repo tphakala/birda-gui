@@ -64,6 +64,7 @@
   });
   // The open row's region, while that row is listed: a new place, family or search can take it off the list.
   const selected = $derived.by(() => {
+    if (typedPoint) return undefined;
     const listed =
       open?.section === 'search' ? results?.map((r) => r.variant) : open?.section === 'place' ? placeVariants : regions;
     return listed?.find((v) => v.region === open?.region)?.region;
@@ -146,8 +147,8 @@
     open = results ? { section: 'search', region: best } : current && { section: 'place', region: best };
     // Moving the map at every key would make it jump around.
     pause = setTimeout(() => {
-      if (results) showRegion(best);
-      else if (current) showPlace(current.place, best);
+      if (results) showRegion(results.at(0)?.variant.region);
+      else if (current) showPlace(current.place, current.regions.at(0));
     }, 400);
   }
 
