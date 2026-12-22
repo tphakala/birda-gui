@@ -137,6 +137,7 @@
   let clearing = $state(false);
   let clearResult = $state<ClearDatabaseResult | null>(null);
   let dbContentHeading = $state<HTMLHeadingElement>();
+  let clearButton = $state<HTMLButtonElement>();
 
   // --- GPU state ---
   let gpuCapabilities = $state<{
@@ -277,7 +278,11 @@
     }
   }
 
-  async function handleCudaDownload() {
+  // Download and Cancel take each other's place, so the second click of a double click would undo the first.
+  const isRepeat = (event: MouseEvent): boolean => event.detail > 1;
+
+  async function handleCudaDownload(event: MouseEvent) {
+    if (isRepeat(event)) return;
     cudaDownloading = true;
     cudaError = null;
     cudaProgress = null;
@@ -292,7 +297,8 @@
     }
   }
 
-  async function handleCudaCancelDownload() {
+  async function handleCudaCancelDownload(event: MouseEvent) {
+    if (isRepeat(event)) return;
     // The panel's state is reset by cuda:download-finished.
     await cancelCudaDownload();
   }
@@ -395,6 +401,10 @@
       dismissAnalysis();
     } catch (e) {
       clearError = (e as Error).message;
+      clearing = false;
+      // The button lost the focus while it was disabled. It has it again, to try once more.
+      await tick();
+      clearButton?.focus();
     } finally {
       clearing = false;
     }
@@ -1062,7 +1072,12 @@
         <button onclick={() => (showClearConfirm = false)} disabled={clearing} class="btn">
           {m.common_button_cancel()}
         </button>
-        <button onclick={confirmClearDatabase} disabled={clearing} class="btn btn-error gap-1.5">
+        <button
+          bind:this={clearButton}
+          onclick={confirmClearDatabase}
+          disabled={clearing}
+          class="btn btn-error gap-1.5"
+        >
           {#if clearing}
             <Loader size={14} class="motion-safe:animate-spin" />
           {/if}

@@ -18,6 +18,12 @@
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  let removeButton = $state<HTMLButtonElement>();
+
+  // The button lost the focus while it was disabled. After a removal that failed it has it again, to try once more.
+  $effect(() => {
+    if (error && !busy) removeButton?.focus();
+  });
 </script>
 
 <dialog
@@ -30,8 +36,7 @@
   aria-labelledby="remove-modal-title"
   aria-describedby="remove-modal-body"
 >
-  <!-- Has the focus while the buttons are disabled. -->
-  <div class="modal-box outline-none" tabindex="-1">
+  <div class="modal-box">
     <h3 id="remove-modal-title" class="text-base font-semibold">
       {m.gallery_confirmRemove_title({ model: modelName })}
     </h3>
@@ -41,7 +46,9 @@
     {/if}
     <div class="modal-action">
       <button onclick={() => dialog?.close()} class="btn" disabled={busy}>{m.common_button_cancel()}</button>
-      <button onclick={onConfirm} class="btn btn-error" disabled={busy}>{m.gallery_remove()}</button>
+      <button bind:this={removeButton} onclick={onConfirm} class="btn btn-error" disabled={busy}>
+        {m.gallery_remove()}
+      </button>
     </div>
   </div>
   <form method="dialog" class="modal-backdrop">

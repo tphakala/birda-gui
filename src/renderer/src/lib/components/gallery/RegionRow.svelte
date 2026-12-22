@@ -3,11 +3,12 @@
   import ModelActions from './ModelActions.svelte';
   import { CircleCheckBig, Download, Globe } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { hasUpdate, type CountryHit } from '$lib/gallery/logic';
+  import { getLocale } from '$paraglide/runtime';
+  import { countriesOf, hasUpdate, type CountryHit, type CountryNamer } from '$lib/gallery/logic';
   import { variantFacts } from '$lib/stores/gallery.svelte';
   import { installOf } from '$lib/stores/modelInstall.svelte';
   import type { GalleryActions } from '$lib/gallery/actions';
-  import type { InstalledModel, ManifestVariant, ModelManifest } from '$shared/types';
+  import type { InstalledModel, ManifestVariant, ModelManifest, RegionCountries } from '$shared/types';
 
   /** One regional or global model in the explorer's list. Opening it shows its countries and actions. */
   const {
@@ -17,6 +18,7 @@
     open,
     best = false,
     hit,
+    countryNames,
     actions,
     ontoggle,
     onpoint,
@@ -29,6 +31,7 @@
     best?: boolean | undefined;
     /** The country a search matched. */
     hit?: CountryHit | undefined;
+    countryNames: CountryNamer;
     actions: GalleryActions;
     ontoggle: () => void;
     /** The pointer entered (true) or left the row. */
@@ -43,9 +46,12 @@
   const FEW = 8;
   let allCountries = $state(false);
   // birda lists them by country code.
-  const byName = (names: string[] | undefined): string[] => (names ?? []).toSorted((a, b) => a.localeCompare(b));
-  const core = $derived(byName(variant.countries?.core));
-  const partial = $derived(byName(variant.countries?.partial));
+  const byName = (coverage: keyof RegionCountries): string[] =>
+    countriesOf(variant, coverage, countryNames)
+      .map((country) => country.name)
+      .sort((a, b) => a.localeCompare(b, getLocale()));
+  const core = $derived(byName('core'));
+  const partial = $derived(byName('partial'));
 </script>
 
 {#snippet countries(names: string[])}

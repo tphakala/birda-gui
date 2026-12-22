@@ -4,10 +4,12 @@
   import { ChevronRight, LocateFixed, MapPin, Search, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import * as m from '$paraglide/messages';
+  import { getLocale } from '$paraglide/runtime';
   import { formatNumber } from '$lib/utils/format';
   import { latestRequest } from '$lib/utils/latest';
   import { lookUpRegions } from '$lib/utils/ipc';
   import {
+    countryNamer,
     familyOf,
     globalVariant,
     groupVariants,
@@ -36,9 +38,14 @@
   const installedHere = $derived(galleryStore.installed.filter((model) => familyOf(model) === family));
   const installedRegions = $derived(new Set(installedHere.flatMap((model) => model.region ?? [])));
 
+  const countryNames = countryNamer(getLocale());
   let query = $state('');
   const typedPoint = $derived(parseCoordinates(query));
-  const results = $derived(query.trim() && !typedPoint ? searchRegions(regions, query) : null);
+  const results = $derived(
+    query.trim() && !typedPoint
+      ? searchRegions(regions, query, { country: countryNames, continent: continentName })
+      : null,
+  );
 
   // The open row, by section, since a region can be listed both for the place and under its continent.
   let open = $state.raw<{ section: string; region: string | undefined } | null>(null);
@@ -213,8 +220,8 @@
     placeChoices.findIndex((choice) => galleryStore.place && samePlace(choice, galleryStore.place)),
   );
 
-  function continentName(group: RegionGroup): string {
-    switch (group.slug) {
+  function continentName(slug: string | undefined, english: string | undefined): string | undefined {
+    switch (slug) {
       case 'europe':
         return m.gallery_group_europe();
       case 'asia':
@@ -228,7 +235,7 @@
       case 'oceania':
         return m.gallery_group_oceania();
       default:
-        return group.name;
+        return english;
     }
   }
 </script>
@@ -245,6 +252,7 @@
     open={open?.section === section && open.region === variant.region}
     best={options.best}
     hit={options.hit}
+    {countryNames}
     {actions}
     ontoggle={() => {
       toggle(section, variant);
@@ -366,7 +374,7 @@
           >
             <summary>
               <ChevronRight size={15} class="chevron" />
-              <span class="flex-1">{continentName(group)}</span>
+              <span class="flex-1">{continentName(group.slug, group.name)}</span>
               <span class="text-base-content/60 text-xs tabular-nums">{group.items.length}</span>
             </summary>
             <ul>
