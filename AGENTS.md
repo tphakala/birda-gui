@@ -116,7 +116,7 @@ task dist:mac               # macOS (dmg)
 task clean                  # Remove out/ and release/
 ```
 
-The `overrides` in `package.json` give electron-builder 26 patched majors of `tar`, `minimatch` and `semver`, the ones electron-builder 27 depends on itself. Remove them with the upgrade to 27.
+The `overrides` in `package.json` give the packages under electron-builder 26 patched versions of `tar`, `minimatch` and `semver`. `node-gyp` is at 13 because 12 cannot use `tar` 8. electron-builder 27 asks for these versions of `minimatch` and `semver` itself, so those overrides can go with the upgrade. `tar` and `node-gyp` have to stay until `@electron/rebuild` accepts `node-gyp` 13.
 
 ## CSS & Styling
 
