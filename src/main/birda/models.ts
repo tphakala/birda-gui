@@ -1,8 +1,11 @@
 import { spawn } from 'child_process';
+import { createHash } from 'crypto';
+import { documentKey, requiredDocuments } from '$shared/model-terms';
 import { execBirda } from './exec';
 import { birdaChildEnv, findBirda, superviseChild, type SupervisedChild } from './runner';
 import { classifyExit } from './process-exit';
 import { parseProgressLine } from './progress';
+import { fetchRemoteFile } from './remote-file';
 import type {
   InstalledModel,
   AvailableModel,
@@ -11,6 +14,7 @@ import type {
   ModelManifest,
   ModelInstallProgress,
   ModelInstallRequest,
+  RegionLookup,
 } from '$shared/types';
 
 interface BirdaJsonEnvelope {
@@ -91,6 +95,59 @@ export class ModelInstallCancelledError extends Error {
   }
 }
 
+/** Rejects an install birda refused or could not finish, with birda's own message. */
+export class ModelInstallFailedError extends Error {
+  /** birda's error code, such as agreement_required, when it reported one. */
+  readonly code: string | undefined;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'ModelInstallFailedError';
+    this.code = code;
+  }
+}
+
+/**
+ * Why birda ended an install: the error event it printed on stdout, or else the
+ * last "error:" line on stderr with the innermost "caused by:" after it.
+ */
+export function installFailure(
+  stdout: string,
+  stderrLines: string[],
+  exitCode: number | null,
+): ModelInstallFailedError {
+  for (const line of stdout.split('\n')) {
+    try {
+      const { event, payload } = JSON.parse(line) as BirdaJsonEnvelope;
+      if (event === 'error' && typeof payload.message === 'string') {
+        return new ModelInstallFailedError(
+          payload.message,
+          typeof payload.code === 'string' ? payload.code : undefined,
+        );
+      }
+    } catch {
+      // Not an event
+    }
+  }
+  const at = stderrLines.findLastIndex((line) => line.startsWith('error: '));
+  if (at === -1) return new ModelInstallFailedError(`birda exited with code ${exitCode ?? 'unknown'}`);
+  const [error, ...rest] = stderrLines.slice(at);
+  const cause = rest.findLast((line) => line.startsWith('caused by: '));
+  const message = error.slice('error: '.length);
+  return new ModelInstallFailedError(cause ? `${message}: ${cause.slice('caused by: '.length)}` : message);
+}
+
+/**
+ * Whether the user agreed to every document birda requires for a model. birda's
+ * --yes agrees to whatever its registry holds when it runs, so the manifest is
+ * read again here instead of trusting that nothing changed since the user read
+ * the documents.
+ */
+async function agreedToAll(id: string, agreed: string[]): Promise<boolean> {
+  const required = requiredDocuments((await getManifest(id)).documents);
+  return required.length > 0 && required.every((doc) => agreed.includes(documentKey(doc)));
+}
+
 /** The install in flight, for a window that did not start it. */
 export function getInstallStatus(): ModelInstallRequest | null {
   return currentRequest;
@@ -120,13 +177,17 @@ export async function installModel(
     if (cancelRequested()) {
       throw new ModelInstallCancelledError();
     }
-    const args = ['--output-mode', 'json', 'models', 'install', opts.id];
+    const assumeYes = opts.agreedDocuments?.length ? await agreedToAll(opts.id, opts.agreedDocuments) : false;
+    if (cancelRequested()) {
+      throw new ModelInstallCancelledError();
+    }
+    const args = ['--output-mode', 'json', ...(assumeYes ? ['--yes'] : []), 'models', 'install', opts.id];
     if (opts.region) args.push('--region', opts.region);
     if (opts.variant) args.push('--variant', opts.variant);
     return await new Promise<ModelInstalledResult>((resolve, reject) => {
-      // JSON mode auto-accepts license and defaults "set as default?" to no.
-      // No stdin interaction needed: the GUI shows its own license dialog
-      // and manages defaults separately via birda:models-set-default.
+      // In JSON mode birda asks nothing: it takes the license as accepted, which
+      // the GUI's own dialog asked for, and refuses a model with a document that
+      // requires agreement unless --yes is passed.
       const proc = spawn(birdaPath, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: birdaChildEnv(birdaPath),
@@ -136,6 +197,8 @@ export async function installModel(
 
       let stdout = '';
       let stderrRemainder = '';
+      // The last lines, where birda says why it failed.
+      const stderrTail: string[] = [];
 
       // stdout = final JSON envelope (not progress)
       proc.stdout.on('data', (data: Buffer) => {
@@ -143,18 +206,19 @@ export async function installModel(
       });
 
       // stderr = indicatif progress bars ("<bar> 42% (58.0 MB/138.0 MB)")
-      const emit = (line: string) => {
-        if (onProgress) onProgress(parseProgressLine(line));
+      const handleLine = (line: string) => {
+        stderrTail.push(line);
+        if (stderrTail.length > 20) stderrTail.shift();
+        onProgress?.(parseProgressLine(line));
       };
 
       proc.stderr.on('data', (data: Buffer) => {
-        if (!onProgress) return;
         const combined = stderrRemainder + data.toString();
         const parts = combined.split('\n');
         stderrRemainder = parts.pop() ?? '';
         for (const line of parts) {
           const trimmed = line.trim();
-          if (trimmed) emit(trimmed);
+          if (trimmed) handleLine(trimmed);
         }
       });
 
@@ -163,7 +227,7 @@ export async function installModel(
       proc.on('close', (code) => {
         tracked.release();
         if (stderrRemainder.trim()) {
-          emit(stderrRemainder.trim());
+          handleLine(stderrRemainder.trim());
         }
         const outcome = classifyExit(code, cancelRequested());
         // A non-zero exit right after a cancel is the kill, not a real failure;
@@ -173,7 +237,7 @@ export async function installModel(
           return;
         }
         if (outcome === 'failed') {
-          reject(new Error(`Model install failed: ${stdout}`));
+          reject(installFailure(stdout, stderrTail, code));
           return;
         }
         try {
@@ -225,4 +289,36 @@ export async function getManifest(id: string): Promise<ModelManifest> {
     throw new Error(`birda returned no usable manifest for ${id}`);
   }
   return manifest;
+}
+
+/** Every region of a model that covers a point, best first, by birda's own rule. */
+export async function lookUpRegion(id: string, lat: number, lon: number): Promise<RegionLookup> {
+  const envelope = await runBirdaJson([
+    '--output-mode',
+    'json',
+    'models',
+    'regions',
+    id,
+    '--lat',
+    String(lat),
+    '--lon',
+    String(lon),
+  ]);
+  const { matches } = envelope.payload as Partial<RegionLookup>;
+  if (!Array.isArray(matches)) throw new Error(`birda returned no region lookup for ${id}`);
+  return { matches };
+}
+
+const DOCUMENT_MAX_BYTES = 256 * 1024;
+const DOCUMENT_TIMEOUT_MS = 20_000;
+
+/** The text of one of a model's documents, checked against the checksum in its manifest. */
+export async function getDocument(id: string, sha256: string): Promise<string> {
+  const doc = (await getManifest(id)).documents?.find((d) => d.sha256 === sha256);
+  if (!doc) throw new Error(`${id} has no such document`);
+  const content = await fetchRemoteFile(doc.url, { maxBytes: DOCUMENT_MAX_BYTES, timeoutMs: DOCUMENT_TIMEOUT_MS });
+  if (createHash('sha256').update(content).digest('hex') !== sha256.toLowerCase()) {
+    throw new Error(`${doc.url} does not match the checksum birda published for it`);
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(content);
 }

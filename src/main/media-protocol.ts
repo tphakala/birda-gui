@@ -78,10 +78,10 @@ export function registerBirdaMediaProtocol(): void {
 
 export function registerBirdaMapProtocol(): void {
   protocol.handle('birda-map', async (request) => {
-    // birda-map://<family>/<region> -> the cached region coverage map (SVG).
-    // The URL comes from the renderer, but only family/region pairs that birda
-    // reported a coverage_url for are fetchable (see coverageCache), so this
-    // never fetches an arbitrary URL.
+    // birda-map://<family>/<region> -> the cached coverage image of a region.
+    // The URL comes from the renderer, but only regions birda listed in a
+    // manifest are fetchable (see coverageCache), so this never fetches an
+    // arbitrary URL.
     const url = new URL(request.url);
     const family = url.hostname;
     const region = decodeURIComponent(url.pathname.replace(/^\//, ''));
@@ -92,6 +92,6 @@ export function registerBirdaMapProtocol(): void {
     if (!file) {
       return new Response('Not Found', { status: 404 });
     }
-    return serveFile(file, { 'content-type': 'image/svg+xml' });
+    return serveFile(file, { 'content-type': 'image/png' });
   });
 }

@@ -7,11 +7,14 @@ import {
   removeModel,
   getManifest,
   cancelInstall,
+  getDocument,
   getInstallStatus,
+  lookUpRegion,
   ModelInstallBusyError,
   ModelInstallCancelledError,
+  ModelInstallFailedError,
 } from '../birda/models';
-import { registerCoverageUrls } from '../birda/coverageCache';
+import { registerCoverageImages } from '../birda/coverageCache';
 import { sendToWindows } from './broadcast';
 import type { ModelInstallFinished, ModelInstallRequest } from '$shared/types';
 import { setDefaultModel } from '../birda/config';
@@ -19,6 +22,11 @@ import { setDefaultModel } from '../birda/config';
 // Model id/region/variant become birda CLI args; reject anything that is not a
 // plain identifier (in particular a leading "-" that birda would read as a flag).
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Rejects a model id from the renderer that is not a plain identifier. */
+function assertModelId(id: unknown): asserts id is string {
+  if (typeof id !== 'string' || !SAFE_ID.test(id)) throw new Error('Invalid model id');
+}
 
 export function registerModelHandlers(): void {
   ipcMain.handle('birda:models-list', async () => {
@@ -29,11 +37,26 @@ export function registerModelHandlers(): void {
     return listAvailable();
   });
 
-  ipcMain.handle('birda:models-manifest', async (_event, id: string) => {
+  ipcMain.handle('birda:models-manifest', async (_event, id: unknown) => {
+    assertModelId(id);
     const manifest = await getManifest(id);
-    // Teach the birda-map:// protocol which coverage URLs are allowed to fetch.
-    registerCoverageUrls(manifest.id, manifest.variants);
+    // The birda-map:// protocol fetches coverage images only for regions noted here.
+    registerCoverageImages(manifest.id, manifest.variants);
     return manifest;
+  });
+
+  ipcMain.handle('birda:models-region-lookup', async (_event, id: unknown, lat: unknown, lon: unknown) => {
+    assertModelId(id);
+    if (typeof lat !== 'number' || typeof lon !== 'number' || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) {
+      throw new Error('Invalid coordinates');
+    }
+    return lookUpRegion(id, lat, lon);
+  });
+
+  ipcMain.handle('birda:models-document', async (_event, id: unknown, sha256: unknown) => {
+    assertModelId(id);
+    if (typeof sha256 !== 'string') throw new Error('Invalid document');
+    return getDocument(id, sha256);
   });
 
   ipcMain.handle('birda:models-install', async (_event, opts: ModelInstallRequest) => {
@@ -46,13 +69,22 @@ export function registerModelHandlers(): void {
         throw new Error('Invalid model install options');
       }
     }
+    const agreedDocuments: unknown = opts.agreedDocuments ?? [];
+    if (!Array.isArray(agreedDocuments) || !agreedDocuments.every((doc) => typeof doc === 'string')) {
+      throw new Error('Invalid model install options');
+    }
     const request: ModelInstallRequest = { id: opts.id, region: opts.region, variant: opts.variant };
     // Progress and the outcome go to every window, so one reloaded mid-install can follow and finish it.
-    const finished = (outcome: ModelInstallFinished['outcome'], error?: string) => {
-      sendToWindows('birda:models-install-finished', { request, outcome, error } satisfies ModelInstallFinished);
+    const finished = (outcome: ModelInstallFinished['outcome'], error?: string, errorCode?: string) => {
+      sendToWindows('birda:models-install-finished', {
+        request,
+        outcome,
+        error,
+        errorCode,
+      } satisfies ModelInstallFinished);
     };
     try {
-      const result = await installModel(request, (progress) => {
+      const result = await installModel({ ...request, agreedDocuments }, (progress) => {
         sendToWindows('birda:models-install-progress', progress);
       });
       finished('installed');
@@ -60,7 +92,11 @@ export function registerModelHandlers(): void {
     } catch (err) {
       // A request refused because another install is running never started, so it has no outcome to report.
       if (!(err instanceof ModelInstallBusyError)) {
-        finished(err instanceof ModelInstallCancelledError ? 'cancelled' : 'failed', (err as Error).message);
+        finished(
+          err instanceof ModelInstallCancelledError ? 'cancelled' : 'failed',
+          (err as Error).message,
+          err instanceof ModelInstallFailedError ? err.code : undefined,
+        );
       }
       throw err;
     }

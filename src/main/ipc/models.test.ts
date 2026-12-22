@@ -18,11 +18,12 @@ vi.mock('../birda/models', async (importOriginal) => ({
       }),
   ),
 }));
-vi.mock('../birda/coverageCache', () => ({ registerCoverageUrls: vi.fn() }));
+vi.mock('../birda/coverageCache', () => ({ registerCoverageImages: vi.fn() }));
 vi.mock('../birda/config', () => ({ setDefaultModel: vi.fn() }));
 
 const { registerModelHandlers } = await import('./models');
-const { ModelInstallBusyError, ModelInstallCancelledError } = await import('../birda/models');
+const { ModelInstallBusyError, ModelInstallCancelledError, ModelInstallFailedError, installModel } =
+  await import('../birda/models');
 registerModelHandlers();
 
 const install = () => invoke('birda:models-install', { id: 'birdnet', region: 'fi' }) as Promise<unknown>;
@@ -69,6 +70,45 @@ describe('birda:models-install', () => {
     h.settle?.reject(new ModelInstallBusyError());
     await expect(run).rejects.toThrow('already running');
     expect(finishedEvents()).toEqual([]);
+  });
+});
+
+describe('birda:models-install agreement', () => {
+  it('passes the agreed documents on without echoing them', async () => {
+    const run = invoke('birda:models-install', { id: 'birdnet', agreedDocuments: ['abc'] }) as Promise<unknown>;
+    h.settle?.resolve({ id: 'birdnet' });
+    await run;
+    expect(vi.mocked(installModel).mock.calls.at(-1)?.[0]).toMatchObject({ id: 'birdnet', agreedDocuments: ['abc'] });
+    expect(finishedEvents()[0].request).toEqual({ id: 'birdnet', region: undefined, variant: undefined });
+  });
+
+  it.each(['abc', [1], {}])('rejects agreed documents that are not a list of strings: %j', async (agreedDocuments) => {
+    await expect(
+      Promise.resolve().then(() => invoke('birda:models-install', { id: 'birdnet', agreedDocuments })),
+    ).rejects.toThrow('Invalid model install options');
+  });
+
+  it("reports birda's error code", async () => {
+    const run = install();
+    h.settle?.reject(new ModelInstallFailedError('read the policy', 'agreement_required'));
+    await expect(run).rejects.toThrow('read the policy');
+    expect(finishedEvents()).toMatchObject([
+      { outcome: 'failed', error: 'read the policy', errorCode: 'agreement_required' },
+    ]);
+  });
+});
+
+describe('birda:models-region-lookup', () => {
+  it.each([
+    ['--help', 0, 0],
+    ['birdnet', '1', 0],
+    ['birdnet', Number.NaN, 0],
+    ['birdnet', 91, 0],
+    ['birdnet', 0, -181],
+  ])('rejects %s %s %s before running birda', async (id, lat, lon) => {
+    await expect(Promise.resolve().then(() => invoke('birda:models-region-lookup', id, lat, lon))).rejects.toThrow(
+      'Invalid',
+    );
   });
 });
 
