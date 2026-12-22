@@ -10,6 +10,12 @@ export interface ModelTerms extends Pick<ModelManifest, 'id' | 'name' | 'documen
 export const requiredDocuments = (documents: ModelDocument[] | undefined): ModelDocument[] =>
   (documents ?? []).filter((doc) => doc.requires_agreement);
 
-/** One key per required document and revision: its checksum, or its URL when the publisher gives none. */
+/**
+ * One key per required document: its checksum, or when the publisher gives none
+ * its address and revision. A document with neither checksum nor revision has the
+ * same key when its text changes.
+ */
 export const agreementKeys = (documents: ModelDocument[] | undefined): string[] =>
-  requiredDocuments(documents).map((doc) => doc.sha256 ?? doc.url);
+  requiredDocuments(documents).map(
+    ({ sha256, url, revision }) => sha256 ?? (revision === undefined ? url : `${url}@${revision}`),
+  );
