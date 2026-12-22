@@ -419,6 +419,8 @@ export interface AvailableModel {
   recommended: boolean;
   license: string;
   commercial_use: boolean;
+  /** Whether derivatives must carry the same license. Absent from older birda. */
+  share_alike?: boolean;
 }
 
 // === Model manifest (from `birda models manifest <id>`) ===
@@ -429,6 +431,37 @@ export interface ModelLicense {
   commercial_use: boolean;
   attribution_required: boolean;
   share_alike: boolean;
+}
+
+/** A point in degrees. */
+export interface GeoPoint {
+  lat: number;
+  lon: number;
+}
+
+/** A latitude and longitude box in degrees. It never crosses the antimeridian: birda publishes two boxes instead. */
+export interface BoundingBox {
+  lat_min: number;
+  lat_max: number;
+  lon_min: number;
+  lon_max: number;
+}
+
+/** A license or usage document published with a model family. */
+export interface ModelDocument {
+  /** The publisher's kind of document, such as "license" or "acceptable_use". */
+  kind: string;
+  /** Whether the user has to agree to it before birda installs the model. */
+  requires_agreement: boolean;
+  url: string;
+  revision?: string;
+  sha256?: string;
+}
+
+/** Countries a region covers in full (core) and in part; birda leaves out an empty list. */
+export interface RegionCountries {
+  core?: string[];
+  partial?: string[];
 }
 
 /** One downloadable variant (region + hardware) of a model family. */
@@ -443,8 +476,15 @@ export interface ManifestVariant {
   size_bytes?: number;
   model_url: string;
   labels_url: string;
-  coverage_url?: string; // region coverage map (SVG); absent for global/legacy
-  countries?: { core: string[]; partial: string[] };
+  countries?: RegionCountries;
+  // Absent from birda before 1.10, and from the global variant except build.
+  build?: number;
+  /** ISO 3166-1 alpha-2 codes for the same coverage as countries. */
+  country_codes?: RegionCountries;
+  /** How specific the region is; higher is more specific. */
+  tier?: number;
+  bboxes?: BoundingBox[];
+  centroid?: GeoPoint;
 }
 
 /** Projected manifest for one model family. */
@@ -456,8 +496,10 @@ export interface ModelManifest {
   model_type: string;
   license: ModelLicense;
   default_variant?: string;
-  selection: Record<string, string>;
+  selection?: Record<string, string>;
   variants: ManifestVariant[];
+  /** Absent when the publisher ships none, and from birda before 1.10. */
+  documents?: ModelDocument[];
 }
 
 /** What birda:models-install was asked to install. */
@@ -472,6 +514,8 @@ export interface ModelInstallFinished {
   request: ModelInstallRequest;
   outcome: 'installed' | 'cancelled' | 'failed';
   error?: string | undefined;
+  /** birda's code for the failure, when it reported one. */
+  errorCode?: string | undefined;
 }
 
 /** Structured install progress parsed from birda's stderr progress bar. */

@@ -1,87 +1,97 @@
 <script lang="ts">
-  import InstalledModelCard from './InstalledModelCard.svelte';
+  import CoverageMap from './CoverageMap.svelte';
+  import FamilyLogo from './FamilyLogo.svelte';
+  import ModelActions from './ModelActions.svelte';
   import { Cpu } from '@lucide/svelte';
   import * as m from '$paraglide/messages';
-  import { formatFileSize } from '$lib/utils/format';
-  import { hasUpdate, variantForModel, installedTitle } from '$lib/gallery/logic';
-  import type { InstalledModel, ModelManifest } from '$shared/types';
+  import { familyOf, replacedFamily, variantFor } from '$lib/gallery/logic';
+  import { browseModels, familyName, galleryStore, modelTitle, variantFacts } from '$lib/stores/gallery.svelte';
+  import type { GalleryActions } from '$lib/gallery/actions';
+  import type { InstalledModel, ManifestVariant } from '$shared/types';
 
-  const {
-    installed,
-    manifests,
-    defaultId,
-    loading,
-    busy,
-    onSetDefault,
-    onRemove,
-    onUpdate,
-    onBrowse,
-  }: {
-    installed: InstalledModel[];
-    manifests: Record<string, ModelManifest>;
-    defaultId: string;
-    loading: boolean;
-    busy: boolean;
-    onSetDefault: (id: string) => void;
-    onRemove: (model: InstalledModel) => void;
-    onUpdate: (model: InstalledModel) => void;
-    onBrowse: () => void;
-  } = $props();
+  const { actions }: { actions: GalleryActions } = $props();
 
-  function manifestFor(model: InstalledModel): ModelManifest | undefined {
-    return manifests[model.registry_id ?? model.model_type];
-  }
-  function updateFor(model: InstalledModel): { available: boolean; latest?: string } {
-    const man = manifestFor(model);
-    if (!man || !hasUpdate(model, man)) return { available: false };
-    return { available: true, latest: man.version };
-  }
-
-  const sorted = $derived(
-    [...installed].sort((a, b) => {
-      if (a.is_default !== b.is_default) return a.is_default ? -1 : 1;
-      const byType = a.model_type.localeCompare(b.model_type);
-      if (byType !== 0) return byType;
-      return (a.region ?? '').localeCompare(b.region ?? '');
-    }),
+  // The default first, then by name.
+  const models = $derived(
+    [...galleryStore.installed].sort(
+      (a, b) => Number(b.is_default) - Number(a.is_default) || modelTitle(a).localeCompare(modelTitle(b)),
+    ),
   );
+
+  function facts(model: InstalledModel, variant: ManifestVariant | undefined): string {
+    const version =
+      model.installed_version === undefined ? [] : [m.gallery_version({ version: model.installed_version })];
+    const parts = [...variantFacts(variant), ...version];
+    // Nothing is known about a model that was added from a file, so show which file.
+    return parts.length > 0 ? parts.join(' · ') : (model.path ?? '');
+  }
 </script>
 
-{#if loading && installed.length === 0}
-  <div class="flex justify-center py-12"><span class="loading loading-spinner"></span></div>
-{:else if installed.length === 0}
-  <div class="text-base-content/50 py-12 text-center">
-    <Cpu size={40} class="mx-auto mb-3 opacity-30" />
-    <p class="text-sm">{m.gallery_installed_empty_title()}</p>
-    <p class="mt-1 text-xs">{m.gallery_installed_empty_body()}</p>
-    <button class="btn btn-primary btn-sm mt-4" onclick={onBrowse}>{m.gallery_installed_empty_cta()}</button>
+{#if models.length === 0}
+  <div class="text-base-content/65 py-16 text-center">
+    <Cpu size={40} class="mx-auto mb-3 opacity-40" />
+    <p class="text-base-content font-medium">{m.gallery_installed_empty_title()}</p>
+    <p class="mt-1 text-sm">{m.gallery_installed_empty_body()}</p>
+    <button
+      class="btn btn-primary btn-sm mt-4"
+      onclick={() => {
+        browseModels();
+      }}
+    >
+      {m.gallery_installed_empty_cta()}
+    </button>
   </div>
 {:else}
-  <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-    {#each sorted as model (model.id)}
-      {@const man = manifestFor(model)}
-      {@const upd = updateFor(model)}
-      {@const variant = variantForModel(model, man)}
-      <InstalledModelCard
-        {model}
-        title={installedTitle(model, man)}
-        family={man?.id ?? model.model_type}
-        regionName={variant?.region_name}
-        size={variant?.size_bytes !== undefined ? formatFileSize(variant.size_bytes) : undefined}
-        isDefault={model.id === defaultId}
-        updateAvailable={upd.available}
-        latestVersion={upd.latest}
-        {busy}
-        onSetDefault={() => {
-          onSetDefault(model.id);
-        }}
-        onRemove={() => {
-          onRemove(model);
-        }}
-        onUpdate={() => {
-          onUpdate(model);
-        }}
-      />
-    {/each}
+  <div class="grid gap-3 outline-none" tabindex="-1">
+    <p class="text-base-content/65 text-sm">{m.gallery_installed_intro()}</p>
+    <ul class="border-base-300 rounded-box divide-base-300 divide-y border">
+      {#each models as model (model.id)}
+        {@const manifest = galleryStore.manifests[familyOf(model)]}
+        {@const variant = variantFor(model, manifest)}
+        {@const replaced = replacedFamily(model)}
+        <li class="flex items-center gap-4 px-4 py-3">
+          <span class="thumb">
+            {#if manifest && variant?.region}
+              <CoverageMap
+                family={manifest.id}
+                region={variant.region}
+                regionName={variant.region_name ?? variant.region}
+              />
+            {:else}
+              <FamilyLogo id={familyOf(model)} class="size-11" />
+            {/if}
+          </span>
+          <div class="min-w-0 flex-1">
+            <h3 class="truncate text-sm font-semibold" title={modelTitle(model)}>{modelTitle(model)}</h3>
+            <p class="text-base-content/65 truncate text-xs tabular-nums" title={facts(model, variant)}>
+              {facts(model, variant)}
+            </p>
+            {#if replaced}
+              <p class="mt-0.5 text-xs">
+                {m.gallery_replaced_note()}
+                <button
+                  class="link link-primary"
+                  onclick={() => {
+                    browseModels(replaced.by);
+                  }}
+                >
+                  {m.gallery_replaced_browse({ model: familyName(replaced.by) })}
+                </button>
+              </p>
+            {/if}
+          </div>
+          <ModelActions {manifest} {variant} {model} {actions} />
+        </li>
+      {/each}
+    </ul>
   </div>
 {/if}
+
+<style>
+  .thumb {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 4rem;
+  }
+</style>

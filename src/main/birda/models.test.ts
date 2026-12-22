@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeChild, addOrtLibrary, createFakeBirda, spawnedChild as waitForChild } from '../test-support/fake-child';
 import { NO_USER_DATA } from '../test-support/ipc-harness';
@@ -14,8 +15,25 @@ vi.mock('child_process', async (importOriginal) => ({
   }),
 }));
 
+// The short commands: what birda prints for one, by its arguments.
+const birdaPrints = vi.hoisted(() => vi.fn<(args: string[]) => unknown>());
+vi.mock('./exec', () => ({
+  execBirda: vi.fn((args: string[]) => Promise.resolve(JSON.stringify({ payload: birdaPrints(args) }))),
+}));
+const fetchRemoteFile = vi.hoisted(() => vi.fn<(url: string) => Promise<Buffer>>());
+vi.mock('./remote-file', () => ({ fetchRemoteFile }));
+
+const { execBirda } = await import('./exec');
 const { CANCEL_KILL_TIMEOUT_MS, setBirdaPath } = await import('./runner');
-const { ModelInstallCancelledError, cancelInstall, getInstallStatus, installModel } = await import('./models');
+const {
+  ModelInstallCancelledError,
+  cancelInstall,
+  getDocument,
+  getInstallStatus,
+  installFailure,
+  installModel,
+  lookUpRegions,
+} = await import('./models');
 
 const fakeBirda = createFakeBirda();
 const spawnedChild = () => waitForChild(spawned.children);
@@ -87,6 +105,168 @@ describe('installModel', () => {
     (await spawnedChild()).failToSpawn();
     await expect(install).rejects.toThrow('Model install failed: spawn birda ENOENT');
     expect(getInstallStatus()).toBeNull();
+  });
+});
+
+describe('installModel with documents to agree to', () => {
+  const documents = [
+    { kind: 'license', requires_agreement: false, url: 'https://x/LICENSE' },
+    { kind: 'acceptable_use', requires_agreement: true, url: 'https://x/AUP', sha256: 'current' },
+  ];
+  /** Installs with some agreed documents and returns the arguments birda was started with. */
+  async function argsWith(agreedDocuments?: string[]): Promise<string[]> {
+    const { spawn } = await import('child_process');
+    const install = installModel({ id: 'birdnet', region: 'nordic' }, agreedDocuments);
+    const child = await spawnedChild();
+    child.stdout.write(JSON.stringify({ payload: { id: 'birdnet-nordic' } }));
+    child.exit(0);
+    await install;
+    return vi.mocked(spawn).mock.calls.at(-1)?.[1] as string[];
+  }
+
+  beforeEach(() => {
+    birdaPrints.mockReset().mockReturnValue({ manifest: { id: 'birdnet', variants: [], documents } });
+  });
+
+  it('passes --yes when the user agreed to the current revision of every required document', async () => {
+    expect(await argsWith(['current'])).toEqual([
+      ...['--output-mode', 'json', '--yes', 'models', 'install', 'birdnet', '--region', 'nordic'],
+    ]);
+  });
+
+  it.each([
+    [['current'], false],
+    [['https://x/TERMS@r1'], false],
+    [['current', 'https://x/TERMS@r1'], true],
+  ])('with two required documents, agreement to %j passes --yes: %s', async (agreed, passed) => {
+    const withoutChecksum = { kind: 'terms', requires_agreement: true, url: 'https://x/TERMS', revision: 'r1' };
+    birdaPrints.mockReturnValue({
+      manifest: { id: 'birdnet', variants: [], documents: [...documents, withoutChecksum] },
+    });
+    expect((await argsWith(agreed)).includes('--yes')).toBe(passed);
+  });
+
+  it('leaves --yes out when the document changed since the user agreed, so birda refuses', async () => {
+    expect(await argsWith(['previous'])).not.toContain('--yes');
+  });
+
+  it('leaves --yes out, and does not read the manifest, when nothing was agreed to', async () => {
+    expect(await argsWith()).not.toContain('--yes');
+    expect(birdaPrints).not.toHaveBeenCalled();
+  });
+
+  it('does not start birda when Stop comes while the manifest is read', async () => {
+    birdaPrints.mockImplementation(() => {
+      cancelInstall();
+      return { manifest: { id: 'birdnet', variants: [], documents } };
+    });
+    await expect(installModel({ id: 'birdnet' }, ['current'])).rejects.toBeInstanceOf(ModelInstallCancelledError);
+    expect(spawned.children).toHaveLength(0);
+  });
+
+  it('ends the manifest read on Stop and reports a cancel', async () => {
+    // A birda that hangs until execBirda is told to end it.
+    vi.mocked(execBirda).mockImplementationOnce(
+      (_args, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('The operation was aborted'));
+          });
+          setImmediate(cancelInstall);
+        }),
+    );
+    await expect(installModel({ id: 'birdnet' }, ['current'])).rejects.toBeInstanceOf(ModelInstallCancelledError);
+    expect(spawned.children).toHaveLength(0);
+  });
+
+  it('stops the install itself once the manifest has been read', async () => {
+    const install = installModel({ id: 'birdnet' }, ['current']);
+    const child = await spawnedChild();
+    cancelInstall();
+    expect(child.killCalls).toEqual(['SIGTERM']);
+    child.exit(null, 'SIGTERM');
+    await expect(install).rejects.toBeInstanceOf(ModelInstallCancelledError);
+  });
+
+  it('does not read the manifest when Stop came before', async () => {
+    const install = installModel({ id: 'birdnet' }, ['current']);
+    cancelInstall();
+    await expect(install).rejects.toBeInstanceOf(ModelInstallCancelledError);
+    expect(birdaPrints).not.toHaveBeenCalled();
+  });
+});
+
+describe('installFailure', () => {
+  it('takes the message and code of the error event on stdout', () => {
+    const event = { event: 'error', payload: { code: 'agreement_required', message: 'read the policy' } };
+    expect(installFailure(`${JSON.stringify(event)}\n`, ['error: read the policy'], 1)).toMatchObject({
+      message: 'read the policy',
+      code: 'agreement_required',
+    });
+  });
+
+  it('takes the error on stderr with its innermost cause', () => {
+    const stderr = [
+      '[====>   ] 40%',
+      "error: failed to download from 'https://x/model.onnx'",
+      'caused by: error sending request',
+      'caused by: Connection refused (os error 61)',
+    ];
+    expect(installFailure('', stderr, 1)).toMatchObject({
+      message: "failed to download from 'https://x/model.onnx': Connection refused (os error 61)",
+      code: undefined,
+    });
+  });
+
+  it('falls back to the exit code', () => {
+    expect(installFailure('not json', ['some warning'], 3).message).toBe('birda exited with code 3');
+  });
+
+  it('is what a failed install rejects with', async () => {
+    const install = installModel({ id: 'birdnet', region: 'mars' });
+    const child = await spawnedChild();
+    child.stderr.write("error: model 'birdnet' has no region 'mars'\n");
+    child.exit(1);
+    await expect(install).rejects.toThrow(/^model 'birdnet' has no region 'mars'$/);
+  });
+});
+
+describe('lookUpRegions', () => {
+  it('asks birda for the point and returns its matches', async () => {
+    const matches = [{ region: 'southern-cone' }, { region: 'andes' }];
+    birdaPrints.mockReset().mockReturnValue({ result_type: 'region_lookup', region: 'southern-cone', matches });
+    await expect(lookUpRegions('birdnet', -33.9, -58.4)).resolves.toEqual(['southern-cone', 'andes']);
+    expect(birdaPrints).toHaveBeenCalledWith([
+      ...['--output-mode', 'json', 'models', 'regions', 'birdnet', '--lat', '-33.9', '--lon', '-58.4'],
+    ]);
+  });
+
+  it('rejects an answer without matches', async () => {
+    birdaPrints.mockReset().mockReturnValue({});
+    await expect(lookUpRegions('birdnet', 0, 0)).rejects.toThrow('no region lookup');
+  });
+});
+
+describe('getDocument', () => {
+  const sha256 = createHash('sha256').update('Be kind.').digest('hex');
+
+  beforeEach(() => {
+    const documents = [{ kind: 'acceptable_use', requires_agreement: true, url: 'https://x/AUP', sha256 }];
+    birdaPrints.mockReset().mockReturnValue({ manifest: { id: 'birdnet', variants: [], documents } });
+    fetchRemoteFile.mockReset();
+  });
+
+  it('returns the text when it matches the checksum', async () => {
+    fetchRemoteFile.mockResolvedValue(Buffer.from('Be kind.'));
+    await expect(getDocument('birdnet', sha256)).resolves.toBe('Be kind.');
+  });
+
+  it('rejects a text that does not match, and a checksum the manifest does not list', async () => {
+    fetchRemoteFile.mockResolvedValue(Buffer.from('Do anything.'));
+    await expect(getDocument('birdnet', sha256)).rejects.toThrow('does not match the checksum');
+    fetchRemoteFile.mockClear();
+    await expect(getDocument('birdnet', 'other')).rejects.toThrow('no such document');
+    expect(fetchRemoteFile).not.toHaveBeenCalled();
   });
 });
 

@@ -1,8 +1,12 @@
 import { spawn } from 'child_process';
+import { createHash } from 'crypto';
+import { describeBirdaFailure } from '$shared/birda-error';
+import { agreementKeys } from '$shared/model-terms';
 import { execBirda } from './exec';
-import { birdaChildEnv, findBirda, superviseChild, type SupervisedChild } from './runner';
+import { birdaChildEnv, findBirda, superviseChild } from './runner';
 import { classifyExit } from './process-exit';
 import { parseProgressLine } from './progress';
+import { fetchRemoteFile } from './remote-file';
 import type {
   InstalledModel,
   AvailableModel,
@@ -23,11 +27,11 @@ interface BirdaJsonEnvelope {
 /** Removing with --purge and fetching a manifest can touch the disk or the network, so they get longer than the default. */
 const SLOW_COMMAND_TIMEOUT_MS = 120_000;
 
-async function runBirdaJson(args: string[], timeoutMs?: number): Promise<BirdaJsonEnvelope> {
-  const stdout = await execBirda(args, {
-    errorPrefix: 'birda command failed: ',
-    ...(timeoutMs !== undefined && { timeoutMs }),
-  });
+async function runBirdaJson(
+  args: string[],
+  options: { timeoutMs?: number; signal?: AbortSignal | undefined } = {},
+): Promise<BirdaJsonEnvelope> {
+  const stdout = await execBirda(args, { errorPrefix: 'birda command failed: ', ...options });
   try {
     return JSON.parse(stdout) as BirdaJsonEnvelope;
   } catch {
@@ -47,7 +51,7 @@ export async function listAvailable(): Promise<AvailableModel[]> {
   return payload.models ?? [];
 }
 
-// Set by cancelInstall for the install holding the slot, and read after the
+// Set by cancelInstall for the install holding the slot, and read after each
 // await in installModel and in the close handler. It is read through
 // cancelRequested(): TypeScript narrows a checked property across an await
 // just as it does a let.
@@ -57,18 +61,19 @@ const cancelState = { requested: false };
 // until it settles; the slot is taken before the first await, so a concurrent
 // call during findBirda() is refused.
 let currentRequest: ModelInstallRequest | null = null;
-// Its process, once spawned.
-let installProcess: SupervisedChild | null = null;
+// Ends the birda it is waiting for: the one reading the manifest, then the one installing.
+let stopBirda: (() => void) | null = null;
 
 /**
- * Stops the install holding the slot, if any, including one still locating
- * birda: SIGTERM, then SIGKILL if it does not exit. The install keeps its slot
- * until it settles. Returns true if an install holds the slot.
+ * Stops the install holding the slot, if any, also before birda has started to
+ * install. The installing process gets SIGTERM, then SIGKILL if it does not
+ * exit. The install keeps its slot until it settles. Returns true if an install
+ * holds the slot.
  */
 export function cancelInstall(): boolean {
   if (!currentRequest) return false;
   cancelState.requested = true;
-  installProcess?.stop();
+  stopBirda?.();
   return true;
 }
 
@@ -91,13 +96,62 @@ export class ModelInstallCancelledError extends Error {
   }
 }
 
+/** Rejects an install birda refused or could not finish, with birda's own message. */
+export class ModelInstallFailedError extends Error {
+  /** birda's error code, such as agreement_required, when it reported one. */
+  readonly code: string | undefined;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'ModelInstallFailedError';
+    this.code = code;
+  }
+}
+
+/** Why birda ended an install: the error event it printed on stdout, or else what its last stderr lines say. */
+export function installFailure(
+  stdout: string,
+  stderrLines: string[],
+  exitCode: number | null,
+): ModelInstallFailedError {
+  for (const line of stdout.split('\n')) {
+    try {
+      const { event, payload } = JSON.parse(line) as BirdaJsonEnvelope;
+      if (event === 'error' && typeof payload.message === 'string') {
+        return new ModelInstallFailedError(
+          payload.message,
+          typeof payload.code === 'string' ? payload.code : undefined,
+        );
+      }
+    } catch {
+      // Not an event
+    }
+  }
+  // The first line is what describeBirdaFailure falls back to.
+  const output = [`birda exited with code ${exitCode ?? 'unknown'}`, ...stderrLines].join('\n');
+  return new ModelInstallFailedError(describeBirdaFailure(output).headline);
+}
+
+/**
+ * Whether the user agreed to every document birda requires for a model. birda's
+ * --yes agrees to whatever its registry holds when it runs, so the manifest is
+ * read again here instead of trusting that nothing changed since the user read
+ * the documents.
+ */
+async function agreedToAll(id: string, agreed: string[], signal: AbortSignal): Promise<boolean> {
+  const required = agreementKeys((await getManifest(id, signal)).documents);
+  return required.length > 0 && required.every((key) => agreed.includes(key));
+}
+
 /** The install in flight, for a window that did not start it. */
 export function getInstallStatus(): ModelInstallRequest | null {
   return currentRequest;
 }
 
+/** Installs a model. agreedDocuments holds the keys (see agreementKeys) of the documents the user agreed to. */
 export async function installModel(
   opts: ModelInstallRequest,
+  agreedDocuments: string[] = [],
   onProgress?: (progress: ModelInstallProgress) => void,
 ): Promise<ModelInstalledResult> {
   // The slot and cancel state are released in the finally when this operation
@@ -109,33 +163,41 @@ export async function installModel(
   cancelState.requested = false;
   try {
     let birdaPath: string;
+    let assumeYes = false;
     try {
       birdaPath = await findBirda();
+      if (agreedDocuments.length > 0 && !cancelRequested()) {
+        const read = new AbortController();
+        stopBirda = () => {
+          read.abort();
+        };
+        assumeYes = await agreedToAll(opts.id, agreedDocuments, read.signal);
+      }
     } catch (err) {
-      // A Stop while birda was being located is a cancel, even if locating it failed.
+      // After a Stop this is a cancel, whatever failed.
       if (cancelRequested()) throw new ModelInstallCancelledError();
       throw err;
     }
-    // A cancel that arrived while findBirda() was resolving must still stop the spawn.
-    if (cancelRequested()) {
-      throw new ModelInstallCancelledError();
-    }
-    const args = ['--output-mode', 'json', 'models', 'install', opts.id];
+    // A Stop that arrived before the spawn must still prevent it.
+    if (cancelRequested()) throw new ModelInstallCancelledError();
+    const args = ['--output-mode', 'json', ...(assumeYes ? ['--yes'] : []), 'models', 'install', opts.id];
     if (opts.region) args.push('--region', opts.region);
     if (opts.variant) args.push('--variant', opts.variant);
     return await new Promise<ModelInstalledResult>((resolve, reject) => {
-      // JSON mode auto-accepts license and defaults "set as default?" to no.
-      // No stdin interaction needed: the GUI shows its own license dialog
-      // and manages defaults separately via birda:models-set-default.
+      // In JSON mode birda asks nothing: it takes the license as accepted, which
+      // the GUI's own dialog asked for, and refuses a model with a document that
+      // requires agreement unless --yes is passed.
       const proc = spawn(birdaPath, args, {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: birdaChildEnv(birdaPath),
       });
       const tracked = superviseChild(proc);
-      installProcess = tracked;
+      stopBirda = tracked.stop;
 
       let stdout = '';
       let stderrRemainder = '';
+      // The last lines, where birda says why it failed.
+      const stderrTail: string[] = [];
 
       // stdout = final JSON envelope (not progress)
       proc.stdout.on('data', (data: Buffer) => {
@@ -143,18 +205,19 @@ export async function installModel(
       });
 
       // stderr = indicatif progress bars ("<bar> 42% (58.0 MB/138.0 MB)")
-      const emit = (line: string) => {
-        if (onProgress) onProgress(parseProgressLine(line));
+      const handleLine = (line: string) => {
+        stderrTail.push(line);
+        if (stderrTail.length > 20) stderrTail.shift();
+        onProgress?.(parseProgressLine(line));
       };
 
       proc.stderr.on('data', (data: Buffer) => {
-        if (!onProgress) return;
         const combined = stderrRemainder + data.toString();
         const parts = combined.split('\n');
         stderrRemainder = parts.pop() ?? '';
         for (const line of parts) {
           const trimmed = line.trim();
-          if (trimmed) emit(trimmed);
+          if (trimmed) handleLine(trimmed);
         }
       });
 
@@ -163,7 +226,7 @@ export async function installModel(
       proc.on('close', (code) => {
         tracked.release();
         if (stderrRemainder.trim()) {
-          emit(stderrRemainder.trim());
+          handleLine(stderrRemainder.trim());
         }
         const outcome = classifyExit(code, cancelRequested());
         // A non-zero exit right after a cancel is the kill, not a real failure;
@@ -173,7 +236,7 @@ export async function installModel(
           return;
         }
         if (outcome === 'failed') {
-          reject(new Error(`Model install failed: ${stdout}`));
+          reject(installFailure(stdout, stderrTail, code));
           return;
         }
         try {
@@ -196,17 +259,16 @@ export async function installModel(
       });
     });
   } finally {
-    installProcess = null;
+    stopBirda = null;
     currentRequest = null;
     cancelState.requested = false;
   }
 }
 
 export async function removeModel(name: string): Promise<ModelRemovedResult> {
-  const envelope = await runBirdaJson(
-    ['--output-mode', 'json', 'models', 'remove', name, '--purge'],
-    SLOW_COMMAND_TIMEOUT_MS,
-  );
+  const envelope = await runBirdaJson(['--output-mode', 'json', 'models', 'remove', name, '--purge'], {
+    timeoutMs: SLOW_COMMAND_TIMEOUT_MS,
+  });
   return envelope.payload as unknown as ModelRemovedResult;
 }
 
@@ -215,8 +277,11 @@ export async function modelInfo(name: string): Promise<unknown> {
   return envelope.payload;
 }
 
-export async function getManifest(id: string): Promise<ModelManifest> {
-  const envelope = await runBirdaJson(['--output-mode', 'json', 'models', 'manifest', id], SLOW_COMMAND_TIMEOUT_MS);
+export async function getManifest(id: string, signal?: AbortSignal): Promise<ModelManifest> {
+  const envelope = await runBirdaJson(['--output-mode', 'json', 'models', 'manifest', id], {
+    timeoutMs: SLOW_COMMAND_TIMEOUT_MS,
+    signal,
+  });
   const payload = envelope.payload as { manifest?: ModelManifest } | null | undefined;
   const manifest = payload?.manifest;
   // Guard against an older/other birda whose payload lacks a usable manifest, so
@@ -225,4 +290,26 @@ export async function getManifest(id: string): Promise<ModelManifest> {
     throw new Error(`birda returned no usable manifest for ${id}`);
   }
   return manifest;
+}
+
+/** Every region of a model that covers a point, best first, by birda's own rule. None means the global model. */
+export async function lookUpRegions(id: string, lat: number, lon: number): Promise<string[]> {
+  const args = ['--output-mode', 'json', 'models', 'regions', id, '--lat', String(lat), '--lon', String(lon)];
+  const { matches } = (await runBirdaJson(args)).payload as { matches?: { region: string }[] };
+  if (!Array.isArray(matches)) throw new Error(`birda returned no region lookup for ${id}`);
+  return matches.map((match) => match.region);
+}
+
+const DOCUMENT_MAX_BYTES = 256 * 1024;
+const DOCUMENT_TIMEOUT_MS = 20_000;
+
+/** The text of one of a model's documents, checked against the checksum in its manifest. */
+export async function getDocument(id: string, sha256: string): Promise<string> {
+  const doc = (await getManifest(id)).documents?.find((d) => d.sha256 === sha256);
+  if (!doc) throw new Error(`${id} has no such document`);
+  const content = await fetchRemoteFile(doc.url, { maxBytes: DOCUMENT_MAX_BYTES, timeoutMs: DOCUMENT_TIMEOUT_MS });
+  if (createHash('sha256').update(content).digest('hex') !== sha256.toLowerCase()) {
+    throw new Error(`${doc.url} does not match the checksum birda published for it`);
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(content);
 }

@@ -12,11 +12,15 @@ const h = vi.hoisted(() => ({
   sources: [] as string[],
   sourcesThrow: false,
   fetched: [] as string[],
+  handlers: new Map<string, (request: { url: string }) => Promise<Response>>(),
 }));
 
 vi.mock('electron', () => ({
   app: { getPath: () => h.userData },
-  protocol: { handle: vi.fn() },
+  protocol: {
+    handle: (scheme: string, handler: (request: { url: string }) => Promise<Response>) =>
+      h.handlers.set(scheme, handler),
+  },
   net: {
     fetch: vi.fn((url: string) => {
       h.fetched.push(url);
@@ -35,7 +39,8 @@ vi.mock('./db/runs', () => ({
 }));
 vi.mock('./birda/coverageCache', () => ({ getCoveragePath: vi.fn() }));
 
-const { handleBirdaMediaRequest } = await import('./media-protocol');
+const { handleBirdaMediaRequest, registerBirdaMapProtocol } = await import('./media-protocol');
+const { getCoveragePath } = await import('./birda/coverageCache');
 
 let root = '';
 
@@ -130,4 +135,29 @@ describe('handleBirdaMediaRequest', () => {
     const res = await request(touch('clips/a.wav'));
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
   });
+});
+
+describe('birda-map', () => {
+  async function requestMap(url: string): Promise<Response | undefined> {
+    registerBirdaMapProtocol();
+    return h.handlers.get('birda-map')?.({ url });
+  }
+
+  it('serves the coverage image of a region as a PNG', async () => {
+    const image = touch('userData/coverage-cache/birdnet-plus-v30/nordic.3f2a.png');
+    vi.mocked(getCoveragePath).mockResolvedValue(image);
+    const res = await requestMap('birda-map://birdnet-plus-v30/nordic');
+    expect(getCoveragePath).toHaveBeenCalledWith('birdnet-plus-v30', 'nordic');
+    expect(h.fetched.map((url) => fileURLToPath(url))).toEqual([image]);
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('content-type')).toBe('image/png');
+  });
+
+  it.each(['birda-map://birdnet-plus-v30/atlantis', 'birda-map://birdnet-plus-v30/'])(
+    'answers 404 for %s',
+    async (url) => {
+      vi.mocked(getCoveragePath).mockResolvedValue(null);
+      expect((await requestMap(url))?.status).toBe(404);
+    },
+  );
 });

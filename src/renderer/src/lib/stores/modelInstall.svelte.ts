@@ -23,6 +23,12 @@ interface ModelInstallState {
  */
 export const modelInstall = $state<ModelInstallState>({ current: null, lastFinished: null, reportedSeq: 0 });
 
+/** The install in flight, when it is for this family and region. */
+export function installOf(family: string, region: string | undefined): ModelInstallState['current'] {
+  const current = modelInstall.current;
+  return current?.request.id === family && current.request.region === region ? current : null;
+}
+
 let finishedCount = 0;
 let syncing = false;
 
@@ -74,18 +80,19 @@ export function followModelInstalls(): () => void {
 }
 
 /**
- * Starts an install. Resolves true when it installed, false when it was
- * cancelled, failed or refused (another install is running); how it ended is
- * reported through lastFinished.
+ * Starts an install, with the keys (see agreementKeys) of the documents the user
+ * agreed to. Resolves true when it installed, false when it was cancelled, failed
+ * or refused (another install is running); how it ended is reported through
+ * lastFinished.
  */
-export async function startModelInstall(request: ModelInstallRequest): Promise<boolean> {
+export async function startModelInstall(request: ModelInstallRequest, agreedDocuments: string[]): Promise<boolean> {
   if (modelInstall.current) return false;
   modelInstall.current = { request, progress: null };
   // The state proxy, not the plain object, so the identity checks below match.
   const mine = modelInstall.current;
   const seenAt = finishedCount;
   try {
-    await installModel(request);
+    await installModel(request, agreedDocuments);
     return true;
   } catch {
     if (finishedCount === seenAt) {
@@ -104,12 +111,13 @@ export async function startModelInstall(request: ModelInstallRequest): Promise<b
 
 /**
  * Shows each install outcome once, from a component: one that ended while no
- * component was mounted is shown when one mounts. Call during component init.
+ * component was mounted is shown when one mounts. While ready is false an
+ * outcome waits, for this component or the next one. Call during component init.
  */
-export function reportInstallOutcomes(report: (finished: ModelInstallFinished) => void): void {
+export function reportInstallOutcomes(report: (finished: ModelInstallFinished) => void, ready = () => true): void {
   $effect(() => {
     const finished = modelInstall.lastFinished;
-    if (!finished || finished.seq <= modelInstall.reportedSeq) return;
+    if (!finished || finished.seq <= modelInstall.reportedSeq || !ready()) return;
     modelInstall.reportedSeq = finished.seq;
     report(finished);
   });

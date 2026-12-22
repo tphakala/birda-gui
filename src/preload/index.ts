@@ -16,6 +16,8 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
   'birda:models-list',
   'birda:models-available',
   'birda:models-manifest',
+  'birda:models-region-lookup',
+  'birda:models-document',
   'birda:models-install',
   'birda:models-install-cancel',
   'birda:models-install-status',

@@ -21,7 +21,7 @@
   } from '$lib/utils/ipc';
   import type { InstalledModel, AvailableModel, BirdaCheckResponse } from '$shared/types';
   import { BIRDA_RELEASES_URL } from '$shared/constants';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { modelInstall, reportInstallOutcomes } from '$lib/stores/modelInstall.svelte';
   import * as m from '$paraglide/messages';
   import { LANGUAGES, getLanguage } from '$lib/i18n/languages';
@@ -86,6 +86,8 @@
   const installing = $derived(modelInstall.current?.request.id ?? null);
   let installAnnouncement = $state('');
   let modelsError = $state<string | null>(null);
+  // Apart from modelsError, which loading the models clears: an install can have failed before the wizard opened.
+  let installError = $state<string | null>(null);
 
   async function refreshModels() {
     modelsError = null;
@@ -96,18 +98,25 @@
     }
   }
 
-  // Report each install that ends once, including one followed after a reload.
-  reportInstallOutcomes((finished) => {
-    const modelId = finished.request.id;
-    if (finished.outcome === 'installed') {
-      installAnnouncement = m.gallery_installedToast({ model: modelId });
-      void refreshModels();
-    } else if (finished.outcome === 'cancelled') {
-      installAnnouncement = m.gallery_download_cancelled();
-    } else {
-      modelsError = m.settings_models_failedInstall({ modelId, error: finished.error ?? '' });
-    }
-  });
+  // Report each install that ends once, including one followed after a reload, on the step that shows it.
+  reportInstallOutcomes(
+    (finished) => {
+      const { id } = finished.request;
+      const model = availableModels.find((listed) => listed.id === id)?.name ?? id;
+      if (finished.outcome === 'installed') {
+        installAnnouncement = m.gallery_installedToast({ model });
+        void refreshModels();
+      } else if (finished.outcome === 'cancelled') {
+        installAnnouncement = m.gallery_download_cancelled();
+      } else if (finished.errorCode === 'agreement_required') {
+        // birda's own text asks for a command line flag. The next try reads the terms again.
+        installError = m.gallery_terms_changed({ model });
+      } else {
+        installError = m.settings_models_failedInstall({ modelId: model, error: finished.error ?? '' });
+      }
+    },
+    () => currentStep === 'model',
+  );
 
   // --- UI Language ---
   let selectedUiLanguage = $state('en');
@@ -144,21 +153,26 @@
     }
   });
 
-  // When entering model step, refresh if we have no data yet
+  // Entering the model or language step loads what it lists, if that is still missing. An answer
+  // can be empty, so the lists are read untracked: a new empty one must not run this again.
   $effect(() => {
-    if (currentStep === 'model' && availableModels.length === 0 && birdaStatus?.available) {
-      void refreshModels();
-    }
-    if (currentStep === 'language' && availableLanguages.length === 0 && birdaStatus?.available) {
-      void getAvailableLanguages()
-        .then((langs) => {
-          availableLanguages = langs;
-          languagesError = null;
-        })
-        .catch((e: unknown) => {
-          languagesError = e instanceof Error ? e.message : String(e);
-        });
-    }
+    const step = currentStep;
+    if (!birdaStatus?.available) return;
+    untrack(() => {
+      if (step === 'model' && availableModels.length === 0) {
+        void refreshModels();
+      }
+      if (step === 'language' && availableLanguages.length === 0) {
+        void getAvailableLanguages()
+          .then((langs) => {
+            availableLanguages = langs;
+            languagesError = null;
+          })
+          .catch((e: unknown) => {
+            languagesError = e instanceof Error ? e.message : String(e);
+          });
+      }
+    });
   });
 
   async function handleUiLanguageNext() {
@@ -345,11 +359,13 @@
         </div>
 
         <div class="sr-only" aria-live="polite">{installAnnouncement}</div>
-        {#if modelsError}
-          <div role="alert" class="alert alert-error mt-4">
-            <span class="text-sm">{modelsError}</span>
-          </div>
-        {/if}
+        {#each [installError, modelsError] as message, i (i)}
+          {#if message}
+            <div role="alert" class="alert alert-error mt-4">
+              <span class="text-sm">{message}</span>
+            </div>
+          {/if}
+        {/each}
 
         {#if installedModels.length > 0}
           <div class="alert alert-success mt-4">
@@ -363,7 +379,10 @@
             installed={installedModels}
             available={availableModels}
             onstart={() => {
-              modelsError = null;
+              installError = null;
+            }}
+            onfail={(message: string) => {
+              installError = message;
             }}
           />
         </div>
@@ -418,6 +437,8 @@
               <select bind:value={selectedLanguage} class="select select-bordered mt-2 w-full">
                 {#each availableLanguages as lang (lang.code)}
                   <option value={lang.code}>{lang.name} ({lang.code})</option>
+                {:else}
+                  <option value="en">English (en)</option>
                 {/each}
               </select>
             </label>
