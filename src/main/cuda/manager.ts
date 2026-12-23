@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { app } from 'electron';
 import { execTracked } from '../birda/runner';
-import type { CudaStatus, CudaDownloadResult, BirdaManifest } from '$shared/types';
+import type { CudaStatus, CudaDownloadProgress, CudaDownloadResult, BirdaManifest } from '$shared/types';
 import {
   BIRDA_CLI_VERSION,
   BIRDA_REPO,
@@ -37,7 +37,8 @@ export class CudaDownloadBusyError extends Error {
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
 
-let downloadInProgress = false;
+/** The last progress of the running download. Null when there is none. */
+let download: CudaDownloadProgress | null = null;
 /** Ends the running download's requests. Null when there is none, or it is extracting, which cannot be cancelled. */
 let activeDownload: AbortController | null = null;
 
@@ -120,7 +121,7 @@ export async function getCudaStatus(): Promise<CudaStatus> {
     version,
     diskUsageBytes,
     platformSupported,
-    downloadInProgress,
+    download,
   };
 }
 
@@ -207,15 +208,19 @@ function cleanupArchive(archivePath: string): void {
 
 export async function downloadCudaLibs(
   version: string,
-  onProgress: (downloaded: number, total: number, phase: string) => void,
+  onProgress: (progress: CudaDownloadProgress) => void,
 ): Promise<CudaDownloadResult> {
   validateVersion(version);
 
-  if (downloadInProgress) {
+  if (download) {
     throw new CudaDownloadBusyError();
   }
 
-  downloadInProgress = true;
+  download = { downloadedBytes: 0, totalBytes: 0, phase: 'downloading' };
+  const report = (phase: CudaDownloadProgress['phase'], downloadedBytes = 0, totalBytes = 0): void => {
+    download = { downloadedBytes, totalBytes, phase };
+    onProgress(download);
+  };
   activeDownload = new AbortController();
   const { signal } = activeDownload;
   let archivePath: string | null = null;
@@ -248,14 +253,14 @@ export async function downloadCudaLibs(
     archivePath = path.join(cudaDir, assetName);
 
     // Download the archive
-    onProgress(0, 0, 'downloading');
+    report('downloading');
     const res = await httpsGet(downloadUrl, { signal });
     const total = parseInt(res.headers['content-length'] ?? '0', 10);
     let downloaded = 0;
     const progress = new PassThrough();
     progress.on('data', (chunk: Buffer) => {
       downloaded += chunk.length;
-      onProgress(downloaded, total, 'downloading');
+      report('downloading', downloaded, total);
     });
 
     // eslint-disable-next-line security/detect-non-literal-fs-filename
@@ -266,7 +271,7 @@ export async function downloadCudaLibs(
     // the download cannot be cancelled.
     extractionStarted = true;
     activeDownload = null;
-    onProgress(0, 0, 'extracting');
+    report('extracting');
     if (assetName.endsWith('.zip')) {
       const psArchive = archivePath.replaceAll("'", "''");
       const psOutput = cudaDir.replaceAll("'", "''");
@@ -284,7 +289,7 @@ export async function downloadCudaLibs(
     archivePath = null;
 
     // Write version file
-    onProgress(0, 0, 'verifying');
+    report('verifying');
     const versionFile = path.join(cudaDir, CUDA_VERSION_FILE);
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     fs.writeFileSync(versionFile, version, 'utf-8');
@@ -311,7 +316,7 @@ export async function downloadCudaLibs(
     }
     throw downloadError(err, signal.aborted);
   } finally {
-    downloadInProgress = false;
+    download = null;
     activeDownload = null;
   }
 }
@@ -339,6 +344,29 @@ export function cancelDownload(): boolean {
 
 export function removeCudaLibs(): void {
   fs.rmSync(getCudaLibsDir(), { recursive: true, force: true });
+}
+
+/** The name of birda's CUDA archives, for example birda-cuda-libs-linux-x64-v1.8.1.tar.gz. */
+const ARCHIVE_RE = /^birda-cuda-libs-.+\.(zip|tar\.gz)$/;
+
+/**
+ * Removes what a download that never finished left behind: its archive, alone or with a part of the libraries. No
+ * screen shows such a folder. Call it at start, before a download can begin. Installed libraries have a version file,
+ * also those of an older release, and a folder without an archive was not left by a download: both are kept.
+ */
+export function removeUnfinishedDownload(): void {
+  const dir = getCudaLibsDir();
+  try {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    const names = fs.readdirSync(dir);
+    if (names.includes(CUDA_VERSION_FILE) || !names.some((name) => ARCHIVE_RE.test(name))) return;
+    fs.rmSync(dir, { recursive: true, force: true });
+    console.log('[cuda] Removed an unfinished download');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('[cuda] Could not remove an unfinished download:', err);
+    }
+  }
 }
 
 export async function getCudaDownloadSize(version: string): Promise<number> {

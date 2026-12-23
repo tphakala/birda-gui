@@ -1,5 +1,8 @@
 export type Tab = 'analysis' | 'detections' | 'map' | 'species' | 'settings';
 
+/** The sub-tabs of Settings. */
+export type SettingsTab = 'preferences' | 'models' | 'data';
+
 /**
  * What a request to open a tab does: nothing when it is already open, a switch,
  * or a question first because leaving Settings would discard unsaved changes.

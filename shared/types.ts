@@ -13,8 +13,8 @@ export interface CudaStatus {
   diskUsageBytes: number;
   /** Platform supports CUDA (linux or windows only) */
   platformSupported: boolean;
-  /** Whether a CUDA download is currently in progress */
-  downloadInProgress: boolean;
+  /** The last progress of the running CUDA download, null when there is none */
+  download: CudaDownloadProgress | null;
 }
 
 export interface CudaDownloadProgress {

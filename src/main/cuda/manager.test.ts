@@ -32,6 +32,7 @@ const {
   getCudaDownloadSize,
   getCudaLibsDir,
   getCudaStatus,
+  removeUnfinishedDownload,
   CudaDownloadCancelledError,
 } = await import('./manager');
 
@@ -107,7 +108,7 @@ describe('with a download server', () => {
 
   const expectCancelled = async (outcome: Promise<unknown>) => {
     expect(await outcome).toBeInstanceOf(CudaDownloadCancelledError);
-    expect((await getCudaStatus()).downloadInProgress).toBe(false);
+    expect((await getCudaStatus()).download).toBeNull();
     // No part of the archive is left behind.
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     expect(fs.existsSync(path.join(getCudaLibsDir(), 'cuda.tar.gz'))).toBe(false);
@@ -127,7 +128,13 @@ describe('with a download server', () => {
     await vi.waitFor(
       () => {
         expect(requested).toContain(manifest === all ? 'cuda.tar.gz' : 'manifest.json');
-        if (archive !== undefined) expect(progress).toHaveBeenCalledWith(archive, ARCHIVE.length, 'downloading');
+        if (archive !== undefined) {
+          expect(progress).toHaveBeenCalledWith({
+            downloadedBytes: archive,
+            totalBytes: ARCHIVE.length,
+            phase: 'downloading',
+          });
+        }
       },
       { timeout: 4000 },
     );
@@ -156,8 +163,8 @@ describe('with a download server', () => {
       ['cuda.tar.gz', all],
     ]);
     let cancelled: boolean | undefined;
-    const outcome = download((downloaded) => {
-      if (downloaded === ARCHIVE.length) cancelled = cancelDownload();
+    const outcome = download(({ downloadedBytes }) => {
+      if (downloadedBytes === ARCHIVE.length) cancelled = cancelDownload();
     });
     await expectCancelled(outcome);
     expect(cancelled).toBe(true);
@@ -169,14 +176,36 @@ describe('with a download server', () => {
       ['cuda.tar.gz', all],
     ]);
     const cancelled: [string, boolean][] = [];
-    const outcome = download((_downloaded, _total, phase) => {
+    let status: ReturnType<typeof getCudaStatus> | undefined;
+    const outcome = download(({ phase }) => {
       if (phase !== 'downloading') cancelled.push([phase, cancelDownload()]);
+      if (phase === 'extracting') status = getCudaStatus();
     });
     expect(await outcome).toBe('installed');
     expect(cancelled).toEqual([
       ['extracting', false],
       ['verifying', false],
     ]);
+    // A window that opens now can tell that there is nothing to cancel.
+    expect((await status)?.download).toEqual({ downloadedBytes: 0, totalBytes: 0, phase: 'extracting' });
+  });
+
+  it.each([
+    { left: 'the archive of a download', files: ['birda-cuda-libs-linux-x64-v1.8.1.tar.gz'], kept: false },
+    { left: 'half an extraction', files: ['birda-cuda-libs-windows-x64-v1.8.1.zip', 'cudart64_12.dll'], kept: false },
+    { left: 'libraries of an older release', files: ['.cuda-version', 'libcublas.so'], kept: true },
+    { left: 'libraries put there by hand', files: ['libcublas.so'], kept: true },
+  ])('at start, a folder with $left is kept: $kept', ({ files, kept }) => {
+    const dir = getCudaLibsDir();
+    fs.rmSync(dir, { recursive: true, force: true });
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    fs.mkdirSync(dir, { recursive: true });
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    for (const file of files) fs.writeFileSync(path.join(dir, file), '');
+
+    removeUnfinishedDownload();
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
+    expect(fs.existsSync(dir)).toBe(kept);
   });
 
   it('has nothing to cancel when no download is running', () => {

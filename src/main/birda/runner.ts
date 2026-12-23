@@ -87,7 +87,7 @@ export interface SupervisedChild {
   release: () => void;
 }
 
-/** For a child whose output is read as it comes; execTracked does the rest of the work for a plain command. */
+/** Registers a child whose output is read as it comes. For a command the app only waits for, use execTracked. */
 export function superviseChild(proc: ChildProcess, onEscalate?: () => void): SupervisedChild {
   activeProcesses.add(proc);
   const stopper = createStopper(proc, onEscalate);

@@ -62,14 +62,12 @@
   import { setLocale, isLocale } from '$paraglide/runtime';
   import { LANGUAGES } from '$lib/i18n/languages';
   import { speciesLanguages } from '$lib/i18n/species-language';
+  import type { SettingsTab } from '$lib/utils/navigation';
 
   // --- UI language options from central registry ---
   const uiLanguages = LANGUAGES;
 
-  // --- Sub-tab state ---
-  type SettingsTab = 'preferences' | 'models' | 'data';
-  let activeSubTab = $state<SettingsTab>('preferences');
-
+  // --- Sub-tabs; appState.settingsTab is the one that shows ---
   const subTabs: { id: SettingsTab; label: string }[] = [
     { id: 'preferences', label: m.settings_tab_preferences() },
     { id: 'models', label: m.settings_tab_models() },
@@ -155,7 +153,7 @@
 
   // --- CUDA state ---
   let cudaStatus = $state<CudaStatus | null>(null);
-  let cudaDownloading = $state(false);
+  /** Not null while a download runs. */
   let cudaProgress = $state<CudaDownloadProgress | null>(null);
   let cudaError = $state<string | null>(null);
   let cudaRemoveError = $state<string | null>(null);
@@ -168,12 +166,10 @@
   const offListeners = [
     onCudaDownloadProgress((progress) => {
       // Progress goes to every window, so this also follows a download another window started.
-      cudaDownloading = true;
       cudaProgress = progress;
     }),
     onCudaDownloadFinished((finished) => {
       cudaFinishedCount++;
-      cudaDownloading = false;
       cudaProgress = null;
       if (finished.outcome === 'failed') cudaError = finished.error ?? '';
       void refreshCudaStatus();
@@ -275,14 +271,12 @@
   }
 
   async function refreshCudaStatus() {
+    const seenAt = cudaFinishedCount;
     try {
       cudaStatus = await checkCudaStatus();
       // Follow a download that is already running (after a tab switch or a
-      // reload); cuda:download-finished ends it.
-      if (cudaStatus.downloadInProgress && !cudaDownloading) {
-        cudaDownloading = true;
-        cudaProgress = null;
-      }
+      // reload); cuda:download-finished ends it. What came meanwhile is newer.
+      if (cudaFinishedCount === seenAt) cudaProgress ??= cudaStatus.download;
       if (!cudaStatus.installed && cudaStatus.platformSupported) {
         cudaDownloadSizeBytes = await getCudaDownloadSize(BIRDA_CLI_VERSION);
       }
@@ -297,17 +291,19 @@
 
   async function handleCudaDownload(event: MouseEvent) {
     if (isRepeat(event)) return;
-    cudaDownloading = true;
     cudaError = null;
-    cudaProgress = null;
+    cudaProgress = { downloadedBytes: 0, totalBytes: 0, phase: 'downloading' };
     const seenAt = cudaFinishedCount;
     try {
       await downloadCudaLibs(BIRDA_CLI_VERSION);
     } catch {
       // The outcome, a failure included, arrives on cuda:download-finished,
       // which refreshes the status. Only a download refused because another
-      // is running sends none; cudaDownloading stays set until that one ends.
-      if (cudaFinishedCount === seenAt) await refreshCudaStatus();
+      // is running sends none; the panel then follows that one.
+      if (cudaFinishedCount === seenAt) {
+        cudaProgress = null;
+        await refreshCudaStatus();
+      }
     }
   }
 
@@ -487,6 +483,7 @@
     if (vacuumTimer) clearTimeout(vacuumTimer);
     for (const off of offListeners) off();
     appState.settingsHasUnsavedChanges = false;
+    appState.settingsTab = 'preferences';
   });
 </script>
 
@@ -498,7 +495,10 @@
     <!-- Sub-tab bar -->
     <div class="tabs tabs-border">
       {#each subTabs as tab (tab.id)}
-        <button class={['tab', { 'tab-active': activeSubTab === tab.id }]} onclick={() => (activeSubTab = tab.id)}>
+        <button
+          class={['tab', { 'tab-active': appState.settingsTab === tab.id }]}
+          onclick={() => (appState.settingsTab = tab.id)}
+        >
           {tab.label}
         </button>
       {/each}
@@ -511,7 +511,7 @@
     {/if}
 
     <!-- ==================== PREFERENCES ==================== -->
-    {#if activeSubTab === 'preferences'}
+    {#if appState.settingsTab === 'preferences'}
       <!-- birda CLI Status -->
       <div class="card bg-base-200">
         <div class="card-body gap-3 p-4">
@@ -578,12 +578,12 @@
               <Info size={14} class="mr-1 inline" />
               {m.settings_cuda_noGpu()}
             </p>
-          {:else if cudaDownloading}
+          {:else if cudaProgress}
             <div class="space-y-2">
               <p class="text-sm">
-                {#if cudaProgress?.phase === 'extracting'}
+                {#if cudaProgress.phase === 'extracting'}
                   {m.settings_cuda_extracting()}
-                {:else if cudaProgress?.phase === 'verifying'}
+                {:else if cudaProgress.phase === 'verifying'}
                   {m.settings_cuda_verifying()}
                 {:else}
                   {m.settings_cuda_downloading()}
@@ -592,11 +592,11 @@
               <div class="flex items-center gap-3">
                 <progress
                   class="progress progress-primary flex-1"
-                  value={cudaProgress?.totalBytes ? cudaProgress.downloadedBytes : undefined}
-                  max={cudaProgress?.totalBytes ?? undefined}
+                  value={cudaProgress.totalBytes ? cudaProgress.downloadedBytes : undefined}
+                  max={cudaProgress.totalBytes || undefined}
                 ></progress>
                 <span class="text-base-content/50 w-28 text-right text-xs">
-                  {#if cudaProgress?.phase === 'downloading' && cudaProgress.totalBytes > 0}
+                  {#if cudaProgress.phase === 'downloading' && cudaProgress.totalBytes > 0}
                     {formatBytes(cudaProgress.downloadedBytes)} / {formatBytes(cudaProgress.totalBytes)}
                   {/if}
                 </span>
@@ -604,7 +604,7 @@
               <button
                 class="btn btn-ghost btn-sm"
                 onclick={handleCudaCancelDownload}
-                disabled={cudaProgress !== null && cudaProgress.phase !== 'downloading'}
+                disabled={cudaProgress.phase !== 'downloading'}
               >
                 {m.settings_cuda_cancelButton()}
               </button>
@@ -857,7 +857,7 @@
       </div>
 
       <!-- ==================== MODELS ==================== -->
-    {:else if activeSubTab === 'models'}
+    {:else if appState.settingsTab === 'models'}
       <ModelGallery />
 
       <!-- ==================== DATA ==================== -->
