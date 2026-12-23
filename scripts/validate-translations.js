@@ -8,6 +8,7 @@
  * - Don't have missing translations
  * - Have consistent placeholders
  * - Don't contain untranslated English text
+ * - Don't contain messages the app never shows
  *
  * Exit codes:
  * - 0: All validations passed
@@ -23,6 +24,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const MESSAGES_DIR = join(__dirname, '..', 'messages');
+const SOURCE_DIR = join(__dirname, '..', 'src', 'renderer', 'src');
 const REFERENCE_LANG = 'en';
 
 // Common English words that shouldn't appear in non-English translations
@@ -75,8 +77,6 @@ const IGNORED_IDENTICAL_KEYS = new Set([
   // Audio/technical terms
   'sourceFiles_mono',
   'sourceFiles_stereo',
-  'table_columnClip',
-  'audio_pause',
   // Short generic words
   'settings_tab_data',
   'timezone_system', // System (De/Da/Sv/Pl)
@@ -117,7 +117,6 @@ const IGNORED_IDENTICAL_KEYS = new Set([
   'detail_volume', // Volume (It)
   // Dutch/Polish cognates (same as English)
   'settings_spectrogram_title', // Spectrogram (Nl)
-  'filter_title', // Filter (Nl)
   'analysis_model', // Model (Nl/Pl)
   'species_fetch_week', // Week (Nl)
   'species_detail_week', // Week (Nl)
@@ -183,6 +182,20 @@ function hasEnglishWords(text, threshold = 3) {
   }
 
   return false;
+}
+
+/**
+ * Find messages the app never shows. Code reaches a message by its name, so one
+ * that no source names is unused. Tests and the compiled messages do not count.
+ * @param {string[]} keys - Message keys
+ * @returns {string[]}
+ */
+function findUnusedKeys(keys) {
+  const sources = readdirSync(SOURCE_DIR, { recursive: true, encoding: 'utf-8' }).filter(
+    (file) => /(?<!\.test)\.(ts|svelte)$/.test(file) && !file.startsWith('paraglide'),
+  );
+  const words = new Set(sources.flatMap((file) => readFileSync(join(SOURCE_DIR, file), 'utf-8').match(/\w+/g) ?? []));
+  return keys.filter((key) => !words.has(key));
 }
 
 /**
@@ -281,8 +294,13 @@ function main() {
       process.exit(0);
     }
 
+    const unusedKeys = findUnusedKeys(Object.keys(reference));
+    if (unusedKeys.length > 0) {
+      console.log(`✗ Unused messages (${unusedKeys.length}): ${unusedKeys.join(', ')}\n`);
+    }
+
     const results = [];
-    let totalErrors = 0;
+    let totalErrors = unusedKeys.length;
     let totalWarnings = 0;
 
     // Validate each language

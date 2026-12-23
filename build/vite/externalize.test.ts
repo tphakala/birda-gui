@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createIsExternal, isExternal, runtimeDepsOf } from './externalize.ts';
+import { createIsExternal, isExternal, isPreloadExternal, runtimeDepsOf } from './externalize.ts';
 
 describe('isExternal', () => {
   it('externalizes Node builtins, bare and node: prefixed', () => {
@@ -63,5 +63,21 @@ describe('isExternal', () => {
       }),
     ).toEqual(['a', 'b', 'c']);
     expect(runtimeDepsOf({})).toEqual([]);
+  });
+});
+
+describe('isPreloadExternal', () => {
+  it('requires electron at runtime and bundles everything else, runtime dependencies included', () => {
+    expect(isPreloadExternal('electron')).toBe(true);
+    expect(isPreloadExternal('electron/renderer')).toBe(true);
+    expect(isPreloadExternal('zod')).toBe(false);
+    expect(isPreloadExternal('$shared/types')).toBe(false);
+    expect(isPreloadExternal('./events')).toBe(false);
+  });
+
+  it.each(['events', 'node:url', 'fs/promises'])('fails the build on %s and names the file that imports it', (id) => {
+    expect(() => isPreloadExternal(id, '/repo/src/preload/index.ts')).toThrow(
+      `/repo/src/preload/index.ts imports ${id}`,
+    );
   });
 });

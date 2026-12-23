@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
-import { isExternal } from './externalize.ts';
+import { isPreloadExternal } from './externalize.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -19,7 +19,7 @@ export default defineConfig(({ mode }) => ({
       fileName: () => 'index.cjs',
     },
     rolldownOptions: {
-      external: isExternal,
+      external: isPreloadExternal,
       // Rolldown defaults to 'auto' (no directive for ES module input);
       // keep the "use strict" prologue the Rollup build emitted.
       output: {

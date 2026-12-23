@@ -57,7 +57,7 @@ export interface BirdaManifest {
 
 // === GPU Detection ===
 
-export interface ExecutionProvider {
+interface ExecutionProvider {
   id: string;
   name: string;
   description: string;
@@ -214,7 +214,7 @@ export interface EnrichedDetection extends Detection {
 }
 
 export type AnnotationSource = 'birda' | 'manual';
-export type AnnotationStatus = 'accepted' | 'rejected' | 'manual';
+type AnnotationStatus = 'accepted' | 'rejected' | 'manual';
 
 /** A human-curated annotation, stored separately from immutable detections. */
 export interface Annotation {

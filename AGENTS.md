@@ -171,7 +171,7 @@ Components mutate store state directly (no actions/reducers pattern).
 
 Electron IPC uses a **secure preload bridge** with allowlisted channels:
 
-1. **Preload** (`src/preload/index.ts`) exposes `window.birda.invoke()` and `window.birda.on()` with channel allowlists. `on()` returns a function that removes only that listener; there is no way to clear a whole channel.
+1. **Preload** (`src/preload/index.ts`) exposes `window.birda.invoke()` and `window.birda.on()` with channel allowlists. `on()` returns a function that removes only that listener; there is no way to clear a whole channel. The preload is sandboxed and can load only `electron`, so its build bundles any other import and fails on a Node builtin.
 2. **Main handlers** (`src/main/ipc/`) register `ipcMain.handle()` for each channel. Events for the renderer go through `sendToWindows()` (`src/main/ipc/broadcast.ts`), so a reloaded or reopened window receives them too.
 3. **Renderer wrappers** (`src/renderer/src/lib/utils/ipc.ts`) provide typed async functions; every `on*` wrapper returns the unsubscribe function from `on()`.
 
@@ -230,7 +230,7 @@ Usage in components:
 <h1>{m.settings_title()}</h1>
 ```
 
-13 locales live in `messages/` (en is the reference; cs, da, de, es, fi, fr, hu, it, nl, pl, pt, sv). Every new key added to `en.json` MUST be added to all locales; CI enforces this via `npm run validate:translations`. Message keys follow pattern: `{section}_{element}_{descriptor}`.
+13 locales live in `messages/` (en is the reference; cs, da, de, es, fi, fr, hu, it, nl, pl, pt, sv). Every new key added to `en.json` MUST be added to all locales; CI enforces this via `npm run validate:translations`, which also fails on a key that no renderer source names. Message keys follow pattern: `{section}_{element}_{descriptor}`.
 
 The inlang plugins in `project.inlang/settings.json` are pinned to exact versions on jsdelivr. Dependabot does not read that file, so bump them by hand.
 
