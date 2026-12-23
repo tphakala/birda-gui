@@ -6,7 +6,7 @@ import { latestRequest } from '$lib/utils/latest';
 
 /** A box in the editor: either a persisted annotation or an unsaved AI suggestion. */
 export interface EditorBox {
-  /** Stable key for {#each}. */
+  /** Identifies the box while the editor is open; saving it does not change the key. */
   key: string;
   /** Persisted annotation id, or null for an unsaved suggestion. */
   annotationId: number | null;
@@ -203,7 +203,6 @@ async function persistBox(box: EditorBox): Promise<void> {
     return;
   }
   persistInFlight.add(box.key);
-  let reconciledKey = box.key;
   const current = annotationEditor.boxes.find((b) => b.key === box.key);
   const prior = current ? { ...current } : null;
   const status: AnnotationInput['status'] = box.source === 'manual' ? 'manual' : 'accepted';
@@ -211,14 +210,11 @@ async function persistBox(box: EditorBox): Promise<void> {
     const saved = await upsertAnnotation(inputFromBox(box, audioFileId, status));
     // The editor was closed or reopened meanwhile; the saved row is not this session's box.
     if (session !== editorSession) return;
-    const newKey = `ann-${saved.id}`;
     annotationEditor.boxes = annotationEditor.boxes.map((b) =>
       b.key === box.key
-        ? { ...b, key: newKey, annotationId: saved.id, display: saved.source === 'manual' ? 'manual' : 'accepted' }
+        ? { ...b, annotationId: saved.id, display: saved.source === 'manual' ? 'manual' : 'accepted' }
         : b,
     );
-    if (annotationEditor.selectedKey === box.key) annotationEditor.selectedKey = newKey;
-    reconciledKey = newKey;
   } catch (err) {
     if (session !== editorSession) {
       showToast(errorMessage(err), { severity: 'error' });
@@ -236,9 +232,9 @@ async function persistBox(box: EditorBox): Promise<void> {
     // A new session starts with its own in-flight bookkeeping, which this call must not touch.
     if (session === editorSession) persistInFlight.delete(box.key);
     if (session === editorSession && pendingPersistKeys.delete(box.key)) {
-      // The boxes array already holds the latest local state (updates are applied
-      // optimistically before persisting); re-persist it under the possibly rekeyed entry.
-      const live = annotationEditor.boxes.find((b) => b.key === reconciledKey);
+      // The boxes array already holds the latest local state: updates are applied
+      // optimistically before persisting.
+      const live = annotationEditor.boxes.find((b) => b.key === box.key);
       if (live) void persistBox(live);
     }
   }
