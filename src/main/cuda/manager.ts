@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import { app } from 'electron';
+import { execTracked } from '../birda/runner';
 import type { CudaStatus, CudaDownloadResult, BirdaManifest } from '$shared/types';
 import {
   BIRDA_CLI_VERSION,
@@ -16,7 +16,7 @@ import {
   NVIDIA_VENDOR_ID,
 } from '$shared/constants';
 
-const execFileAsync = promisify(execFileCallback);
+const run = promisify(execTracked);
 
 /** Rejects a download that was cancelled. */
 export class CudaDownloadCancelledError extends Error {
@@ -270,13 +270,13 @@ export async function downloadCudaLibs(
     if (assetName.endsWith('.zip')) {
       const psArchive = archivePath.replaceAll("'", "''");
       const psOutput = cudaDir.replaceAll("'", "''");
-      await execFileAsync('powershell', [
-        '-NoProfile',
-        '-Command',
-        `Expand-Archive -LiteralPath '${psArchive}' -DestinationPath '${psOutput}' -Force`,
-      ]);
+      await run(
+        'powershell',
+        ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${psArchive}' -DestinationPath '${psOutput}' -Force`],
+        {},
+      );
     } else {
-      await execFileAsync('tar', ['xzf', archivePath, '-C', cudaDir]);
+      await run('tar', ['xzf', archivePath, '-C', cudaDir], {});
     }
 
     // Remove archive after extraction

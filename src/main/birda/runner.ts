@@ -1,7 +1,10 @@
-import { spawn, type ChildProcess, execFile as execFileCallback } from 'child_process';
-import { promisify } from 'util';
-
-const execFile = promisify(execFileCallback);
+import {
+  spawn,
+  execFile,
+  type ChildProcess,
+  type ExecFileException,
+  type ExecFileOptionsWithStringEncoding,
+} from 'child_process';
 import { createInterface } from 'readline';
 import path from 'path';
 import fs from 'fs';
@@ -26,8 +29,22 @@ function shortenLine(line: string): string {
 /** How long a cancelled birda gets to exit after SIGTERM before it is sent SIGKILL. */
 export const CANCEL_KILL_TIMEOUT_MS = 10_000;
 
-// Global registry of active child processes for cleanup on shutdown
+/** The child processes that run now, for killAll. */
 const activeProcesses = new Set<ChildProcess>();
+
+/** execFile for a command the app waits for. The child is registered, so killAll stops it at quit. */
+export function execTracked(
+  file: string,
+  args: string[],
+  options: ExecFileOptionsWithStringEncoding,
+  callback: (err: ExecFileException | null, stdout: string, stderr: string) => void,
+): void {
+  const child = execFile(file, args, options, (err, stdout, stderr) => {
+    activeProcesses.delete(child);
+    callback(err, stdout, stderr);
+  });
+  activeProcesses.add(child);
+}
 
 function hasExited(proc: ChildProcess): boolean {
   return proc.exitCode !== null || proc.signalCode !== null;
@@ -70,23 +87,24 @@ export interface SupervisedChild {
   release: () => void;
 }
 
+/** For a child whose output is read as it comes; execTracked does the rest of the work for a plain command. */
 export function superviseChild(proc: ChildProcess, onEscalate?: () => void): SupervisedChild {
-  registerProcess(proc);
+  activeProcesses.add(proc);
   const stopper = createStopper(proc, onEscalate);
   return {
     stop: stopper.stop,
     release() {
       stopper.clear();
-      unregisterProcess(proc);
+      activeProcesses.delete(proc);
     },
   };
 }
 
 /**
- * Terminates all active birda child processes.
- * Called on app shutdown to prevent zombie processes. A process that was
- * already sent SIGTERM and is still running gets SIGKILL, since shutdown
- * cannot wait for it.
+ * Stops the child processes that still run, so none outlives the app. One that
+ * was already sent a signal gets SIGKILL, since shutdown cannot wait for it. A
+ * quit calls this twice (before-quit and will-quit in index.ts), so a child
+ * that ignores SIGTERM is killed the second time.
  */
 export function killAll(): void {
   for (const proc of activeProcesses) {
@@ -94,23 +112,6 @@ export function killAll(): void {
       proc.kill(proc.killed ? 'SIGKILL' : 'SIGTERM');
     }
   }
-  activeProcesses.clear();
-}
-
-/**
- * Registers a child process for cleanup on shutdown.
- * Call this for any long-running birda process (analysis, model install, etc.).
- */
-export function registerProcess(proc: ChildProcess): void {
-  activeProcesses.add(proc);
-}
-
-/**
- * Unregisters a child process from cleanup tracking.
- * Call this when the process exits normally or encounters an error.
- */
-export function unregisterProcess(proc: ChildProcess): void {
-  activeProcesses.delete(proc);
 }
 
 interface AnalysisOptions {
@@ -297,7 +298,7 @@ export async function findBirda(): Promise<string> {
   const whichCmd = process.platform === 'win32' ? 'where' : 'which';
 
   return new Promise((resolve, reject) => {
-    execFileCallback(whichCmd, [binaryName], { timeout: WHICH_TIMEOUT_MS }, (err, stdout) => {
+    execTracked(whichCmd, [binaryName], { timeout: WHICH_TIMEOUT_MS }, (err, stdout) => {
       if (err || !stdout.trim()) {
         reject(
           new Error(
@@ -320,12 +321,16 @@ export async function findBirda(): Promise<string> {
  */
 async function getBirdaVersion(birdaPath: string): Promise<string> {
   try {
-    // Not less than the others: this can be the first start of a new birda, which the system may check first.
-    const { stdout, stderr } = await execFile(birdaPath, ['-V'], { timeout: BIRDA_COMMAND_TIMEOUT_MS });
+    const output = await new Promise<string>((resolve, reject) => {
+      // Not less than the others: this can be the first start of a new birda, which the system may check first.
+      execTracked(birdaPath, ['-V'], { timeout: BIRDA_COMMAND_TIMEOUT_MS }, (err, stdout, stderr) => {
+        if (err) reject(new Error(err.message, { cause: err }));
+        else resolve((stdout || stderr).trim());
+      });
+    });
 
     // birda -V outputs: "birda 1.6.0", "Birda CLI v1.6.0" or similar
     // Case insensitive, allows optional 'v' prefix, flexible spacing
-    const output = (stdout || stderr).trim();
     const versionRegex = /birda.*?\s+v?(\d+\.\d+\.\d+)/i;
     const match = versionRegex.exec(output);
 

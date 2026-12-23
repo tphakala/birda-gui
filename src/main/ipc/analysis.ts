@@ -1,17 +1,9 @@
 import { ipcMain, BrowserWindow, dialog, app } from 'electron';
-import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { tmpdir } from 'os';
 import { z } from 'zod';
-import {
-  birdaChildEnv,
-  runAnalysis,
-  findBirda,
-  registerProcess,
-  unregisterProcess,
-  type LogLevel,
-} from '../birda/runner';
+import { birdaChildEnv, execTracked, findBirda, runAnalysis, type LogLevel } from '../birda/runner';
 import { AnalysisCancelledError, AnalysisLock, type AnalysisSession } from '../birda/analysis-session';
 import { createRun, finishRun, setRunRangeFilterNote } from '../db/runs';
 import { createLocation, findLocationByCoords } from '../db/locations';
@@ -678,13 +670,11 @@ export function registerAnalysisHandlers(): void {
       console.log(`[extract-clip] Running: ${birdaPath} ${args.join(' ')}`);
 
       return new Promise<string>((resolve, reject) => {
-        // Registered so killAll stops it at quit, like any birda process.
-        const child = execFile(
+        execTracked(
           birdaPath,
           args,
           { maxBuffer: 10 * 1024 * 1024, timeout: 30000, env: birdaChildEnv(birdaPath) },
           (err, stdout, stderr) => {
-            unregisterProcess(child);
             if (err) {
               console.error(`[extract-clip] Failed:`, err.message, stderr);
               reject(new Error(`Clip extraction failed: ${stderr || err.message}`));
@@ -706,7 +696,6 @@ export function registerAnalysisHandlers(): void {
             resolve(clipPath);
           },
         );
-        registerProcess(child);
       });
     },
   );

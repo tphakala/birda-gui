@@ -277,6 +277,18 @@ describe('killAll', () => {
     await expect(running.promise).rejects.toThrow(/terminated by SIGTERM/);
   });
 
+  it('sends SIGKILL the second time to a birda that ignored SIGTERM', async () => {
+    const run = runAnalysis('/rec.wav', options);
+    const child = await spawnedChild();
+    killAll();
+    expect(child.signals).toEqual(['SIGTERM']);
+    killAll();
+    expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
+
+    child.exit(null, 'SIGKILL');
+    await expect(run.promise).rejects.toThrow(/terminated by SIGKILL/);
+  });
+
   it('skips a birda that already exited', async () => {
     const handle = runAnalysis('/rec.wav', options);
     const child = await spawnedChild();

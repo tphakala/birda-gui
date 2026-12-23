@@ -1,91 +1,37 @@
 import { app } from 'electron';
 import fs from 'node:fs';
-import { spawn } from 'child_process';
-import { exec } from 'child_process';
 import { promisify } from 'util';
 import type { GpuCapabilities, BirdaProvidersResponse } from '$shared/types';
 import path from 'node:path';
 import { getCudaLibsDir } from '../cuda/manager';
-import { birdaChildEnv } from '../birda/runner';
+import { birdaChildEnv, execTracked } from '../birda/runner';
 import { BIRDA_CLI_VERSION, CUDA_VERSION_FILE, NVIDIA_VENDOR_ID } from '$shared/constants';
 
-const execAsync = promisify(exec);
+const run = promisify(execTracked);
 
 async function checkNvidiaSmi(): Promise<boolean> {
   try {
-    const cmd = process.platform === 'win32' ? 'where nvidia-smi' : 'which nvidia-smi';
-    await execAsync(cmd, { timeout: 5000 });
+    await run(process.platform === 'win32' ? 'where' : 'which', ['nvidia-smi'], { timeout: 5000 });
     return true;
   } catch {
     return false;
   }
 }
 
+/** The names of the execution providers birda has, such as "CPU", "CUDA" and "TensorRT". */
 async function getBirdaProviders(birdaPath: string): Promise<string[]> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(birdaPath, ['providers', '--output-mode', 'json'], { env: birdaChildEnv(birdaPath) });
-    let stdout = '';
-    let stderr = '';
-    let resolved = false;
-
-    const cleanup = () => {
-      if (!resolved && !proc.killed) {
-        proc.kill('SIGTERM');
-      }
-    };
-
-    // Add 10 second timeout for birda providers command
-    const timeout = setTimeout(() => {
-      cleanup();
-      if (!resolved) {
-        resolved = true;
-        reject(new Error('birda providers command timed out after 10 seconds'));
-      }
-    }, 10000);
-
-    proc.stdout.on('data', (data: Buffer) => {
-      stdout += data.toString();
-    });
-
-    proc.stderr.on('data', (data: Buffer) => {
-      stderr += data.toString();
-    });
-
-    proc.on('close', (code) => {
-      clearTimeout(timeout);
-      if (resolved) return;
-      resolved = true;
-
-      if (code !== 0) {
-        reject(new Error(`birda providers failed: ${stderr}`));
-        return;
-      }
-
-      try {
-        const response = JSON.parse(stdout) as unknown as BirdaProvidersResponse;
-
-        // Extract provider names (e.g., "CPU", "CUDA", "TensorRT")
-        const providers = response.payload.providers.map((p) => p.name);
-
-        resolve(providers);
-      } catch (err) {
-        reject(
-          new Error(
-            `Failed to parse birda providers JSON: ${(err as Error).message}. Output: ${stdout.substring(0, 200)}`,
-          ),
-        );
-      }
-    });
-
-    proc.on('error', (err) => {
-      clearTimeout(timeout);
-      cleanup();
-      if (!resolved) {
-        resolved = true;
-        reject(err);
-      }
-    });
+  const stdout = await run(birdaPath, ['providers', '--output-mode', 'json'], {
+    timeout: 10_000,
+    env: birdaChildEnv(birdaPath),
   });
+  try {
+    return (JSON.parse(stdout) as BirdaProvidersResponse).payload.providers.map((p) => p.name);
+  } catch (err) {
+    throw new Error(
+      `Failed to parse birda providers JSON: ${(err as Error).message}. Output: ${stdout.substring(0, 200)}`,
+      { cause: err },
+    );
+  }
 }
 
 export async function detectGpuCapabilities(birdaPath?: string): Promise<GpuCapabilities> {
