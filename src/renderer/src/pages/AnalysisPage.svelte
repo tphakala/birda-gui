@@ -15,9 +15,9 @@
   import DatePicker from '$lib/components/DatePicker.svelte';
   import SourceFilesPanel from '$lib/components/SourceFilesPanel.svelte';
   import TimeZoneSelect from '$lib/components/TimeZoneSelect.svelte';
-  import { appState } from '$lib/stores/app.svelte';
+  import { appState, requestTab } from '$lib/stores/app.svelte';
   import { analysisState, dismissAnalysis } from '$lib/stores/analysis.svelte';
-  import { galleryStore, loadModels, modelName, modelTitle } from '$lib/stores/gallery.svelte';
+  import { browseModels, galleryStore, loadModels, modelName, modelTitle } from '$lib/stores/gallery.svelte';
   import { lockedTitle } from '$lib/utils/runLock';
   import {
     openFileDialog,
@@ -170,6 +170,19 @@
     autoDetected = false;
   }
 
+  // birda has answered that no model is installed. While its answer is missing, Start stays available.
+  const noModel = $derived(
+    galleryStore.installedKnown && galleryStore.installed.length === 0 && !appState.isAnalysisRunning,
+  );
+  // Which files carry a name timestamp is only known once the scan finished, and that decides whether the zone is asked for.
+  const startBlocked = $derived((scanning && !appState.isAnalysisRunning) || noModel);
+
+  function openModels() {
+    browseModels();
+    appState.settingsTab = 'models';
+    requestTab('settings');
+  }
+
   let startStopButton = $state<HTMLButtonElement | undefined>();
   let startAnywayButton = $state<HTMLButtonElement | undefined>();
 
@@ -185,8 +198,8 @@
   }
 
   async function startAnyway() {
-    // A new source may be scanning behind the open warning; the zone question depends on that scan.
-    if (scanning) return;
+    // A new source may be scanning behind the open warning.
+    if (startBlocked) return;
     startClickedAt = performance.now();
     doStart();
     // The warning is replaced by the Start/Stop button again; keep focus on it.
@@ -210,8 +223,7 @@
       onstop();
       return;
     }
-    // Which files carry a name timestamp is only known once the scan finished, and that decides whether the zone is asked for.
-    if (scanning) return;
+    if (startBlocked) return;
     startClickedAt = performance.now();
     void handleStartClick();
   }
@@ -376,18 +388,20 @@
         class="space-y-4"
       >
         <!-- Model -->
-        <label class="block">
-          <span class="text-base-content/70 text-xs font-medium">{m.analysis_model()}</span>
-          <select bind:value={appState.selectedModel} class="select select-bordered select-sm mt-1 w-full">
-            {#each galleryStore.installed as model (model.id)}
-              <option value={model.id}>{modelTitle(model)}</option>
-            {/each}
-            <!-- Before the models are known, and while an analysis runs with one that was removed. -->
-            {#if !galleryStore.installed.some((model) => model.id === appState.selectedModel)}
-              <option value={appState.selectedModel}>{modelName(appState.selectedModel)}</option>
-            {/if}
-          </select>
-        </label>
+        {#if !noModel}
+          <label class="block">
+            <span class="text-base-content/70 text-xs font-medium">{m.analysis_model()}</span>
+            <select bind:value={appState.selectedModel} class="select select-bordered select-sm mt-1 w-full">
+              {#each galleryStore.installed as model (model.id)}
+                <option value={model.id}>{modelTitle(model)}</option>
+              {/each}
+              <!-- Before the models are known, and while an analysis runs with one that was removed. -->
+              {#if !galleryStore.installed.some((model) => model.id === appState.selectedModel)}
+                <option value={appState.selectedModel}>{modelName(appState.selectedModel)}</option>
+              {/if}
+            </select>
+          </label>
+        {/if}
 
         <!-- Confidence -->
         <label class="block">
@@ -493,6 +507,18 @@
 
       <!-- Stays at the bottom of the scroll area so Start is reachable when the settings are taller than the window. -->
       <div class="bg-base-100 border-base-content/20 sticky bottom-0 -mx-4 mt-auto space-y-4 border-t px-4 pt-3 pb-4">
+        {#if noModel}
+          <div id="no-model" class="alert alert-warning py-2 text-xs">
+            <TriangleAlert size={14} />
+            <div>
+              <p class="font-medium">{m.gallery_installed_empty_title()}</p>
+              <p class="mt-0.5">{m.gallery_installed_empty_body()}</p>
+              <button type="button" onclick={openModels} class="btn btn-sm mt-2">
+                {m.gallery_installed_empty_cta()}
+              </button>
+            </div>
+          </div>
+        {/if}
         <!-- Range filter warning -->
         {#if showNoFilterWarning}
           <div role="alert" class="alert alert-warning py-2 text-xs">
@@ -522,8 +548,8 @@
               bind:this={startAnywayButton}
               onclick={() => void startAnyway()}
               onkeydown={ignoreKeyRepeat}
-              aria-disabled={scanning}
-              class="btn btn-warning btn-sm flex-1 {scanning ? 'btn-disabled' : ''}"
+              aria-disabled={startBlocked}
+              class="btn btn-warning btn-sm flex-1 {startBlocked ? 'btn-disabled' : ''}"
             >
               {#if scanning}
                 <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
@@ -540,11 +566,12 @@
             bind:this={startStopButton}
             onclick={handleStartStopClick}
             onkeydown={ignoreKeyRepeat}
-            aria-disabled={appState.isAnalysisStopping || (scanning && !appState.isAnalysisRunning)}
+            aria-disabled={appState.isAnalysisStopping || startBlocked}
+            aria-describedby={noModel ? 'no-model' : undefined}
             class="btn w-full gap-2 {appState.isAnalysisRunning
               ? 'btn-error'
               : 'btn-primary transition-all duration-200 hover:brightness-110'} {appState.isAnalysisStopping ||
-            (scanning && !appState.isAnalysisRunning)
+            startBlocked
               ? 'btn-disabled'
               : ''}"
           >

@@ -27,12 +27,8 @@ export function registerCudaHandlers(): void {
       sendToWindows('cuda:download-finished', { outcome, error } satisfies CudaDownloadFinished);
     };
     try {
-      const result = await downloadCudaLibs(version, (downloaded, total, phase) => {
-        sendToWindows('cuda:download-progress', {
-          downloadedBytes: downloaded,
-          totalBytes: total,
-          phase,
-        });
+      const result = await downloadCudaLibs(version, (progress) => {
+        sendToWindows('cuda:download-progress', progress);
       });
       finished('installed');
       return result;

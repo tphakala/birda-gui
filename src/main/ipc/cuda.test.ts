@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke, resetIpc, sentOn } from '../test-support/ipc-harness';
+import type { CudaDownloadProgress } from '$shared/types';
 
 const h = vi.hoisted(() => ({
   settle: null as null | { resolve: (v: unknown) => void; reject: (e: unknown) => void },
@@ -9,9 +10,9 @@ vi.mock('electron', async () => (await import('../test-support/ipc-harness')).el
 vi.mock('../cuda/manager', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../cuda/manager')>()),
   downloadCudaLibs: vi.fn(
-    (_version: string, onProgress: (downloaded: number, total: number, phase: string) => void) =>
+    (_version: string, onProgress: (progress: CudaDownloadProgress) => void) =>
       new Promise((resolve, reject) => {
-        onProgress(1, 2, 'downloading');
+        onProgress({ downloadedBytes: 1, totalBytes: 2, phase: 'downloading' });
         h.settle = { resolve, reject };
       }),
   ),

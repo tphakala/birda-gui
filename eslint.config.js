@@ -128,6 +128,24 @@ export default tseslint.config(
     },
   },
 
+  // A child process that is not registered outlives the app. These two files register the ones they start.
+  {
+    files: ['src/main/**/*.ts'],
+    ignores: ['src/main/birda/runner.ts', 'src/main/birda/models.ts', 'src/main/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['child_process', 'node:child_process'].map((name) => ({
+            name,
+            message:
+              'Use execTracked or superviseChild from birda/runner.ts, so the child is stopped when the app quits.',
+          })),
+        },
+      ],
+    },
+  },
+
   // XSS protection for renderer code
   {
     files: ['src/renderer/**/*.{ts,svelte}'],

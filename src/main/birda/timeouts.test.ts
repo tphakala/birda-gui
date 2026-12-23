@@ -27,8 +27,10 @@ vi.mock('child_process', async (importOriginal) => ({
       callback: (err: Error | null, stdout: string, stderr: string) => void,
     ) => {
       h.calls.push({ file, args, options });
-      if (h.result.fail) callback(new Error('not found'), '', '');
-      else callback(null, h.result.stdout, '');
+      setImmediate(() => {
+        if (h.result.fail) callback(new Error('not found'), '', '');
+        else callback(null, h.result.stdout, '');
+      });
       return { pid: 1 };
     },
   ),
@@ -64,7 +66,7 @@ describe.skipIf(process.platform === 'win32')('birda command timeouts', () => {
   });
 
   it('gives the version check 30 s too, since it can be the first start of a new birda', async () => {
-    // Without promisify's own form, the fake gives no { stdout }, so the check fails after it has started birda.
+    // The fake prints no version, so the check fails after it has started birda.
     await validateBirdaVersion(birdaFile, '1.6.0').catch(() => undefined);
     expect(h.calls.map((c) => [c.args, c.options.timeout])).toEqual([[['-V'], 30_000]]);
   });

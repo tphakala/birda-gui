@@ -1,13 +1,15 @@
 import { MediaQuery } from 'svelte/reactivity';
 import { checkBirda, getCatalogStats } from '$lib/utils/ipc';
 import { latestRequest } from '$lib/utils/latest';
-import { tabSwitch, type Tab } from '$lib/utils/navigation';
+import { tabSwitch, type SettingsTab, type Tab } from '$lib/utils/navigation';
 import type { BirdaCheckResponse, CatalogStats, RunningAnalysisSettings } from '$shared/types';
 
 export type { Tab };
 
 interface AppState {
   activeTab: Tab;
+  /** The sub-tab of Settings that shows; back to preferences when Settings is left. */
+  settingsTab: SettingsTab;
   selectedSpecies: string | null;
   isAnalysisRunning: boolean;
   /** Stop was requested and the analysis has not ended yet. */
@@ -43,6 +45,7 @@ interface AppState {
 
 export const appState = $state<AppState>({
   activeTab: 'analysis',
+  settingsTab: 'preferences',
   selectedSpecies: null,
   isAnalysisRunning: false,
   isAnalysisStopping: false,

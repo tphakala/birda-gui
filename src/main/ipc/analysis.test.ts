@@ -51,16 +51,10 @@ vi.mock('../birda/runner', () => ({
   }),
   findBirda: vi.fn(),
   birdaChildEnv: (birdaPath: string) => ({ BIRDA_TEST_ENV: birdaPath }),
-  registerProcess: vi.fn(),
-  unregisterProcess: vi.fn(),
-}));
-vi.mock('child_process', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('child_process')>()),
-  execFile: vi.fn((_file: string, _args: string[], _options: unknown, callback: (...r: unknown[]) => void) => {
+  execTracked: vi.fn((_file: string, _args: string[], _options: unknown, callback: (...r: unknown[]) => void) => {
     setImmediate(() => {
       callback(null, '/clips/a.wav\n', '');
     });
-    return { pid: 1 };
   }),
 }));
 
@@ -617,13 +611,12 @@ describe('stopAnalysisForQuit', () => {
 
   describe('birda:extract-clip', () => {
     it('runs birda with the child environment built for the resolved birda path', async () => {
-      const { execFile } = await import('child_process');
-      const { findBirda } = await import('../birda/runner');
+      const { execTracked, findBirda } = await import('../birda/runner');
       vi.mocked(findBirda).mockResolvedValueOnce('/opt/birda/birda');
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'birda-clip-env-'));
       leftovers.push(dir);
       await expect(invoke('birda:extract-clip', 1, 'a.wav', 0, 3, dir)).resolves.toBe('/clips/a.wav');
-      const options = vi.mocked(execFile).mock.calls.at(-1)?.[2] as { env?: NodeJS.ProcessEnv };
+      const options = vi.mocked(execTracked).mock.calls.at(-1)?.[2] as { env?: NodeJS.ProcessEnv };
       expect(options.env).toEqual({ BIRDA_TEST_ENV: '/opt/birda/birda' });
     });
   });

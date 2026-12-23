@@ -574,6 +574,23 @@ describe('clearDatabase', () => {
     expect(() => clearDatabase()).toThrow('Could not back up the database, so nothing was deleted');
     expect(counts(db)).toEqual(before);
   });
+
+  it('counts as done when only the compaction after it fails', () => {
+    const db = seed();
+    const exec = db.exec.bind(db);
+    vi.spyOn(db, 'exec').mockImplementation((sql) => {
+      if (sql === 'VACUUM') throw new Error('database or disk is full');
+      return exec(sql);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(clearDatabase()).toMatchObject({ detections: 1, runs: 1, locations: 1, annotations: 1 });
+      expect(counts(db)).toMatchObject({ detections: 0, analysis_runs: 0, locations: 0 });
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe('initializeCatalog locking', () => {

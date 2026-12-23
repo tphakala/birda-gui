@@ -600,7 +600,12 @@ export function clearDatabase(): ClearDatabaseResult {
     d.exec('DELETE FROM locations');
     return { detections, runs, locations, annotations };
   })();
-  d.exec('VACUUM');
+  try {
+    d.exec('VACUUM');
+  } catch (err) {
+    // The rows are deleted by now, so the clear is done. Their pages stay in the file until the next compaction.
+    console.warn('[catalog] Cleared, but compacting the database failed:', err);
+  }
   return { ...counts, backup_path: backupPath };
 }
 

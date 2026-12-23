@@ -9,7 +9,7 @@ import { NO_USER_DATA } from '../test-support/ipc-harness';
 vi.mock('electron', () => ({ app: { getPath: () => NO_USER_DATA } }));
 
 const { execBirda } = await import('./exec');
-const { setBirdaPath } = await import('./runner');
+const { killAll, setBirdaPath } = await import('./runner');
 
 // Fake birda scripts need a POSIX shell.
 const posix = process.platform !== 'win32';
@@ -70,6 +70,22 @@ describe.skipIf(!posix)('execBirda', () => {
       controller.abort();
     }, 50);
     await expect(run).rejects.toThrow('Failed: The operation was aborted');
+  });
+
+  it('is stopped by killAll, so birda does not outlive the app', async () => {
+    const started = path.join(dir, 'quit-started');
+    setBirdaPath(fakeBirda('quit', `: > "${started}"; exec sleep 4`));
+    const stopped = expect(execBirda(['models', 'list'], { errorPrefix: 'Failed: ' })).rejects.toThrow(
+      'Failed: stopped because the app quits',
+    );
+    await vi.waitFor(
+      () => {
+        expect(fs.existsSync(started)).toBe(true);
+      },
+      { timeout: 3000 },
+    );
+    killAll();
+    await stopped;
   });
 
   it('reports an output limit, not a timeout, when birda prints more than the buffer allows', async () => {

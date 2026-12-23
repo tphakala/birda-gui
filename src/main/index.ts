@@ -14,6 +14,7 @@ import { registerHandlers } from './ipc/handlers';
 import { closeDbForShutdown, getDb } from './db/database';
 import { markStaleRunsAsFailed } from './db/runs';
 import { killAll as killAllBirdaProcesses } from './birda/runner';
+import { removeUnfinishedDownload } from './cuda/manager';
 import { stopAnalysisForQuit } from './ipc/analysis';
 import { refreshInstalledModels } from './ipc/installed-models';
 import { logFilePath, startMainLog } from './main-log';
@@ -234,6 +235,8 @@ void app.whenReady().then(async () => {
 
   createMenu();
   createWindow();
+  // In the same tick as the window, so before it can ask for a download.
+  removeUnfinishedDownload();
 });
 
 app.on('window-all-closed', () => {
