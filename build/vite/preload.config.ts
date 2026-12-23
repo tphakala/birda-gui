@@ -6,6 +6,11 @@ const root = resolve(import.meta.dirname, '../..');
 
 export default defineConfig(({ mode }) => ({
   root,
+  resolve: {
+    alias: {
+      $shared: resolve(root, 'shared'),
+    },
+  },
   build: {
     outDir: resolve(root, 'out/preload'),
     emptyOutDir: true,

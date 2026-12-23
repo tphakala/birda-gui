@@ -1,5 +1,8 @@
+import type { ConfigEnv } from 'vite';
 import { describe, it, expect } from 'vitest';
 import { createIsExternal, isExternal, isPreloadExternal, runtimeDepsOf } from './externalize.ts';
+import mainConfig from './main.config.ts';
+import preloadConfig from './preload.config.ts';
 
 describe('isExternal', () => {
   it('externalizes Node builtins, bare and node: prefixed', () => {
@@ -67,6 +70,14 @@ describe('isExternal', () => {
 });
 
 describe('isPreloadExternal', () => {
+  it('decides what the preload build leaves out, and $shared resolves there as in the main build', () => {
+    const env: ConfigEnv = { command: 'build', mode: 'production' };
+    const { build, resolve } = preloadConfig(env);
+    expect(build?.rolldownOptions?.external).toBe(isPreloadExternal);
+    expect(resolve?.alias).toBeDefined();
+    expect(resolve?.alias).toEqual(mainConfig(env).resolve?.alias);
+  });
+
   it('requires electron at runtime and bundles everything else, runtime dependencies included', () => {
     expect(isPreloadExternal('electron')).toBe(true);
     expect(isPreloadExternal('electron/renderer')).toBe(true);

@@ -64,11 +64,11 @@ build/                # Electron-builder resources (macOS entitlements, NSIS ins
 
 ## Path Aliases
 
-| Alias          | Resolves To                    | Available In    |
-| -------------- | ------------------------------ | --------------- |
-| `$lib/*`       | `src/renderer/src/lib/*`       | Renderer only   |
-| `$shared/*`    | `shared/*`                     | Main + Renderer |
-| `$paraglide/*` | `src/renderer/src/paraglide/*` | Renderer only   |
+| Alias          | Resolves To                    | Available In              |
+| -------------- | ------------------------------ | ------------------------- |
+| `$lib/*`       | `src/renderer/src/lib/*`       | Renderer only             |
+| `$shared/*`    | `shared/*`                     | Main + Preload + Renderer |
+| `$paraglide/*` | `src/renderer/src/paraglide/*` | Renderer only             |
 
 ## TypeScript Configuration
 
