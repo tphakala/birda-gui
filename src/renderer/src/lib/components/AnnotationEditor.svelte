@@ -38,6 +38,8 @@
   const MIN_DRAW_SPAN_S = 0.02;
   /** Minimum box span preserved while resizing, in seconds. */
   const MIN_RESIZE_SPAN_S = 0.01;
+  /** Widest zoom, in px. The spectrogram takes about 1 kB of memory per px. An hour still gets 80 px per second. */
+  const MAX_CONTENT_PX = 300_000;
 
   // Viewport state drives box geometry. Bumped via reactive reassignment to retrigger $derived.
   let pxPerSecond = $state(1);
@@ -177,7 +179,9 @@
     wavesurfer.on('ready', () => {
       if (!wavesurfer) return;
       loading = false;
-      duration = wavesurfer.getDuration();
+      // The length of the decoded audio, which wavesurfer lays out. A file's header can claim another one, for
+      // example in a FLAC that was cut without encoding it again.
+      duration = wavesurfer.getDecodedData()?.duration ?? wavesurfer.getDuration();
       ensureSpectrogramMount();
       updateViewportWidth();
       refreshViewport();
@@ -236,7 +240,7 @@
    * dist/renderer-utils.js:166).
    */
   function zoomBy(factor: number): void {
-    wavesurfer?.zoom(pxPerSecond * factor);
+    wavesurfer?.zoom(Math.min(pxPerSecond * factor, MAX_CONTENT_PX / duration));
   }
   function handleWheel(e: WheelEvent): void {
     // Wheel over the spectrogram pane zooms. Smaller factor than the buttons
@@ -526,10 +530,11 @@
             ></div>
             <!-- Overlay: sibling layer over the spectrogram, NOT injected into wavesurfer's container.
                  z-10 beats the plugin's own canvases (labels z=9, spectrogram z=4), which would
-                 otherwise paint above the boxes and swallow every pointer event. -->
+                 otherwise paint above the boxes and swallow every pointer event. Clipped, not hidden:
+                 focus on a box outside the pane would scroll a hidden overflow, and all boxes with it. -->
             <div
               bind:this={overlayEl}
-              class="absolute inset-0 z-10 overflow-hidden"
+              class="absolute inset-0 z-10 overflow-clip"
               role="application"
               aria-label={m.annotation_overlay_label()}
               onpointerdown={handleOverlayPointerDown}
