@@ -6,7 +6,7 @@ import { latestRequest } from '$lib/utils/latest';
 
 /** A box in the editor: either a persisted annotation or an unsaved AI suggestion. */
 export interface EditorBox {
-  /** Stable key for {#each}. */
+  /** Identifies the box while the editor is open; saving it does not change the key. */
   key: string;
   /** Persisted annotation id, or null for an unsaved suggestion. */
   annotationId: number | null;
@@ -160,7 +160,9 @@ async function loadBoxes(): Promise<void> {
         display: 'suggested' as const,
       }));
 
-    annotationEditor.boxes = [...persisted, ...suggestions].sort((a, b) => a.start_time - b.start_time);
+    // Boxes drawn while the list was loading are not in it.
+    const drawn = annotationEditor.boxes;
+    annotationEditor.boxes = [...persisted, ...suggestions, ...drawn].sort((a, b) => a.start_time - b.start_time);
   } catch (err) {
     if (isLatest()) annotationEditor.error = errorMessage(err);
   } finally {
@@ -185,9 +187,10 @@ function inputFromBox(box: EditorBox, audioFileId: number, status: AnnotationInp
 }
 
 /**
- * Persist a box (insert or update). On success, reconcile the box with the saved row.
- * On failure, roll back only the affected box (concurrent edits to other boxes survive)
- * and toast. Status follows the box's source ('manual' -> manual, otherwise 'accepted').
+ * Persist a box (insert or update). On success, reconcile the box with the saved row,
+ * or delete that row when the box was removed meanwhile. On failure, roll back only the
+ * affected box (concurrent edits to other boxes survive) and toast. Status follows the
+ * box's source ('manual' -> manual, otherwise 'accepted').
  * Re-entrant calls for the same key are queued while a persist is in flight (the latest
  * state is persisted when it finishes), so a not-yet-persisted box can never insert twice.
  * If the editor is closed or reopened before the call returns, its result is dropped
@@ -203,7 +206,6 @@ async function persistBox(box: EditorBox): Promise<void> {
     return;
   }
   persistInFlight.add(box.key);
-  let reconciledKey = box.key;
   const current = annotationEditor.boxes.find((b) => b.key === box.key);
   const prior = current ? { ...current } : null;
   const status: AnnotationInput['status'] = box.source === 'manual' ? 'manual' : 'accepted';
@@ -211,14 +213,16 @@ async function persistBox(box: EditorBox): Promise<void> {
     const saved = await upsertAnnotation(inputFromBox(box, audioFileId, status));
     // The editor was closed or reopened meanwhile; the saved row is not this session's box.
     if (session !== editorSession) return;
-    const newKey = `ann-${saved.id}`;
+    // The box was removed while it was being saved, so removeBox did not know the row yet.
+    if (!annotationEditor.boxes.some((b) => b.key === box.key)) {
+      await deleteAnnotation(saved.id);
+      return;
+    }
     annotationEditor.boxes = annotationEditor.boxes.map((b) =>
       b.key === box.key
-        ? { ...b, key: newKey, annotationId: saved.id, display: saved.source === 'manual' ? 'manual' : 'accepted' }
+        ? { ...b, annotationId: saved.id, display: saved.source === 'manual' ? 'manual' : 'accepted' }
         : b,
     );
-    if (annotationEditor.selectedKey === box.key) annotationEditor.selectedKey = newKey;
-    reconciledKey = newKey;
   } catch (err) {
     if (session !== editorSession) {
       showToast(errorMessage(err), { severity: 'error' });
@@ -236,9 +240,9 @@ async function persistBox(box: EditorBox): Promise<void> {
     // A new session starts with its own in-flight bookkeeping, which this call must not touch.
     if (session === editorSession) persistInFlight.delete(box.key);
     if (session === editorSession && pendingPersistKeys.delete(box.key)) {
-      // The boxes array already holds the latest local state (updates are applied
-      // optimistically before persisting); re-persist it under the possibly rekeyed entry.
-      const live = annotationEditor.boxes.find((b) => b.key === reconciledKey);
+      // The boxes array already holds the latest local state: updates are applied
+      // optimistically before persisting.
+      const live = annotationEditor.boxes.find((b) => b.key === box.key);
       if (live) void persistBox(live);
     }
   }

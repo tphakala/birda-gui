@@ -3,7 +3,6 @@
   import { Play, Pause, LoaderCircle, ZoomIn, ZoomOut, X } from '@lucide/svelte';
   import WaveSurfer from 'wavesurfer.js';
   import SpectrogramPlugin from 'wavesurfer.js/dist/plugins/spectrogram.esm.js';
-  import { onDestroy } from 'svelte';
   import { getSettings } from '$lib/utils/ipc';
   import {
     annotationEditor,
@@ -16,6 +15,7 @@
     createManualBox,
     removeBox,
   } from '$lib/stores/annotation.svelte';
+  import { latestRequest } from '$lib/utils/latest';
   import { annotationToRect, xToTime, yToFreq, type SpectrogramViewport } from '$lib/utils/spectrogram-geometry';
   import { toBirdaMediaUrl } from '$shared/media-url';
   import AnnotationBox from './AnnotationBox.svelte';
@@ -23,7 +23,6 @@
   import * as m from '$paraglide/messages';
 
   let wavesurfer: WaveSurfer | null = null;
-  let spectrogramPlugin: SpectrogramPlugin | null = null;
   let waveformEl = $state<HTMLDivElement | undefined>(undefined);
   let spectrogramEl = $state<HTMLDivElement | undefined>(undefined);
   let overlayEl = $state<HTMLDivElement | undefined>(undefined);
@@ -31,12 +30,16 @@
   let loadError = $state<string | null>(null);
   let playing = $state(false);
   let duration = $state(0);
+  /** The recording is loaded; it is not while loading or after a failure. */
+  const ready = $derived(!loading && duration > 0);
   let freqMax = $state(15000);
   const spectrogramHeight = 256;
   /** Minimum drag-drawn box width, in seconds; narrower draws are treated as clicks. */
   const MIN_DRAW_SPAN_S = 0.02;
   /** Minimum box span preserved while resizing, in seconds. */
   const MIN_RESIZE_SPAN_S = 0.01;
+  /** Widest zoom, in px. The spectrogram takes about 1 kB of memory per px. An hour still gets 80 px per second. */
+  const MAX_CONTENT_PX = 300_000;
 
   // Viewport state drives box geometry. Bumped via reactive reassignment to retrigger $derived.
   let pxPerSecond = $state(1);
@@ -77,8 +80,6 @@
     });
   });
 
-  let zoomPxPerSec = 0; // 0 => fit to width
-
   function refreshViewport(): void {
     if (!wavesurfer) return;
     scrollLeft = wavesurfer.getScroll();
@@ -89,16 +90,17 @@
     const contentWidth = Math.max(wsWrapper.scrollWidth, wsWrapper.clientWidth);
     pxPerSecond = duration > 0 && contentWidth > 0 ? contentWidth / duration : 1;
     // The spectrogram is mounted outside wavesurfer's scroll container, so it
-    // does not scroll natively; mirror wavesurfer's horizontal scroll onto it.
-    const pluginWrapper = spectrogramEl?.firstElementChild;
-    if (pluginWrapper instanceof HTMLElement) pluginWrapper.scrollLeft = scrollLeft;
+    // does not scroll natively. Shift the layer that holds its canvases instead
+    // of scrolling the element around it: the plugin replaces the canvases a
+    // while after each zoom, which resets a scroll position (wavesurfer.js
+    // 8.1.5), and the frequency labels next to the layer stay in view.
+    const canvasLayer = spectrogramEl?.querySelector<HTMLElement>('[part="spec-labels"] + div');
+    if (canvasLayer) canvasLayer.style.transform = `translateX(${-scrollLeft}px)`;
   }
 
   /**
-   * Update the cached visible pane width. Kept out of refreshViewport (which fires on every scroll
-   * tick and writes scrollLeft just above): reading clientWidth right after a layout write forces a
-   * synchronous reflow per frame. Width only changes on window resize, so this runs from the
-   * ResizeObserver and the 'ready' handler instead.
+   * Update the cached visible pane width. It only changes on window resize, so this runs from the
+   * ResizeObserver and the 'ready' handler, not from refreshViewport, which runs on every scroll tick.
    */
   function updateViewportWidth(): void {
     viewportWidth = overlayEl?.clientWidth ?? 0;
@@ -121,15 +123,16 @@
     }
   }
 
-  let initializing = false;
+  /** Gates init: one still waiting for the settings must not go on after the editor closed or opened another file. */
+  const initRequest = latestRequest();
 
   async function init(): Promise<void> {
     const filePath = annotationEditor.filePath;
     if (!filePath || !waveformEl || !spectrogramEl) return;
-    if (wavesurfer || initializing) return; // already initialized (or initializing) for this open
-    initializing = true;
+    const isLatest = initRequest();
     loading = true;
     loadError = null;
+    playing = false;
     // Reset viewport scale for the new file; 'ready' and the ResizeObserver re-establish it.
     pxPerSecond = 1;
     scrollLeft = 0;
@@ -140,17 +143,15 @@
     try {
       settings = await getSettings();
     } catch (err) {
+      if (!isLatest()) return;
       loadError = m.detail_audioLoadFailed({ message: err instanceof Error ? err.message : String(err) });
       loading = false;
-      initializing = false;
       return;
     }
-    initializing = false;
-    // The editor may have been closed (or pointed at another file) while settings loaded.
-    if (!annotationEditor.open || annotationEditor.filePath !== filePath) return;
+    if (!isLatest()) return;
     freqMax = settings.default_freq_max;
 
-    spectrogramPlugin = SpectrogramPlugin.create({
+    const spectrogramPlugin = SpectrogramPlugin.create({
       container: spectrogramEl,
       labels: true,
       labelsColor: '#9ca3af',
@@ -160,6 +161,8 @@
       fftSamples: 1024,
       windowFunc: 'hann',
       frequencyMax: freqMax,
+      // As in spectrogram-geometry.ts. The default is mel (wavesurfer.js 8.1.5, dist/spectrogram-setup.d.ts:89).
+      scale: 'linear',
     });
 
     wavesurfer = WaveSurfer.create({
@@ -176,9 +179,10 @@
     wavesurfer.on('ready', () => {
       if (!wavesurfer) return;
       loading = false;
-      duration = wavesurfer.getDuration();
+      // The length of the decoded audio, which wavesurfer lays out. A file's header can claim another one, for
+      // example in a FLAC that was cut without encoding it again.
+      duration = wavesurfer.getDecodedData()?.duration ?? wavesurfer.getDuration();
       ensureSpectrogramMount();
-      // Read width before refreshViewport's scrollLeft write to avoid a read-after-write reflow.
       updateViewportWidth();
       refreshViewport();
     });
@@ -195,13 +199,9 @@
       ensureSpectrogramMount();
       refreshViewport();
     });
-    wavesurfer.on('zoom', (px: number) => {
-      zoomPxPerSec = px;
-      refreshViewport();
-    });
-    wavesurfer.on('scroll', () => {
-      refreshViewport();
-    });
+    // A zoom moves the scroll position after its redraw event (wavesurfer.js 8.1.5, dist/renderer.js:796-804).
+    wavesurfer.on('zoom', refreshViewport);
+    wavesurfer.on('scroll', refreshViewport);
     wavesurfer.on('error', (err: Error) => {
       loadError = m.detail_audioLoadFailed({ message: err.message });
       loading = false;
@@ -210,7 +210,6 @@
     // ResizeObserver: window resize changes effective px-per-second without a wavesurfer event.
     resizeObserver?.disconnect();
     resizeObserver = new ResizeObserver(() => {
-      // Read width before refreshViewport's scrollLeft write to avoid a read-after-write reflow.
       updateViewportWidth();
       refreshViewport();
     });
@@ -223,53 +222,36 @@
       void init();
     }
     return () => {
+      initRequest();
       removeDragListeners();
       resetDragState();
       resizeObserver?.disconnect();
       resizeObserver = null;
       wavesurfer?.destroy();
       wavesurfer = null;
-      spectrogramPlugin = null;
     };
   });
 
-  onDestroy(() => {
-    removeDragListeners();
-    resizeObserver?.disconnect();
-    wavesurfer?.destroy();
-  });
-
   function togglePlay(): void {
-    void wavesurfer?.playPause();
+    if (ready) void wavesurfer?.playPause();
   }
-  function zoomIn(): void {
-    const next = (zoomPxPerSec || pxPerSecond) * 1.5;
-    wavesurfer?.zoom(next);
-  }
-  function zoomOut(): void {
-    const next = Math.max(1, (zoomPxPerSec || pxPerSecond) / 1.5);
-    wavesurfer?.zoom(next);
+  /**
+   * Zooms from the scale on screen. Zooming out stops where the whole file fits (wavesurfer.js 8.1.5,
+   * dist/renderer-utils.js:166).
+   */
+  function zoomBy(factor: number): void {
+    wavesurfer?.zoom(Math.min(pxPerSecond * factor, MAX_CONTENT_PX / duration));
   }
   function handleWheel(e: WheelEvent): void {
     // Wheel over the spectrogram pane zooms. Smaller factor than the buttons
     // because trackpads emit many small-delta events. Svelte 5 wheel handlers
     // are passive, but the pane has nothing to scroll so no preventDefault needed.
-    if (loading || !wavesurfer || e.deltaY === 0 || duration <= 0) return;
-    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+    if (!ready || !wavesurfer || !overlayEl || e.deltaY === 0) return;
     // Anchor on the cursor: the time under the mouse becomes the new view center.
-    const anchorTime = overlayEl ? xToTime(e.clientX - overlayEl.getBoundingClientRect().left, viewport) : null;
-    const next = Math.max(1, (zoomPxPerSec || pxPerSecond) * factor);
-    wavesurfer.zoom(next);
-    if (anchorTime !== null) {
-      // The zoom render lands on the next frame; only then is the new scroll width valid.
-      requestAnimationFrame(() => {
-        if (!wavesurfer) return;
-        refreshViewport(); // pick up the post-zoom content width
-        const wrapperWidth = waveformEl?.clientWidth ?? 0;
-        wavesurfer.setScroll(Math.max(0, anchorTime * pxPerSecond - wrapperWidth / 2));
-        refreshViewport();
-      });
-    }
+    const anchorTime = xToTime(e.clientX - overlayEl.getBoundingClientRect().left, viewport);
+    zoomBy(e.deltaY < 0 ? 1.2 : 1 / 1.2);
+    wavesurfer.setScroll(Math.max(0, anchorTime * pxPerSecond - viewportWidth / 2));
+    refreshViewport();
   }
 
   function overlayMetrics(e: PointerEvent): { x: number; y: number } | null {
@@ -497,17 +479,31 @@
         <button
           class="btn btn-primary btn-sm btn-circle"
           onclick={togglePlay}
-          disabled={loading}
+          disabled={!ready}
           aria-label={m.annotation_play()}
         >
           {#if loading}<LoaderCircle size={16} class="motion-safe:animate-spin" />{:else if playing}<Pause
               size={16}
             />{:else}<Play size={16} />{/if}
         </button>
-        <button class="btn btn-ghost btn-sm" onclick={zoomOut} aria-label={m.annotation_zoomOut()}>
+        <button
+          class="btn btn-ghost btn-sm"
+          onclick={() => {
+            zoomBy(1 / 1.5);
+          }}
+          disabled={!ready}
+          aria-label={m.annotation_zoomOut()}
+        >
           <ZoomOut size={14} />
         </button>
-        <button class="btn btn-ghost btn-sm" onclick={zoomIn} aria-label={m.annotation_zoomIn()}>
+        <button
+          class="btn btn-ghost btn-sm"
+          onclick={() => {
+            zoomBy(1.5);
+          }}
+          disabled={!ready}
+          aria-label={m.annotation_zoomIn()}
+        >
           <ZoomIn size={14} />
         </button>
         <span class="text-base-content/80 ml-2">{m.annotation_drawHint()}</span>
@@ -534,10 +530,11 @@
             ></div>
             <!-- Overlay: sibling layer over the spectrogram, NOT injected into wavesurfer's container.
                  z-10 beats the plugin's own canvases (labels z=9, spectrogram z=4), which would
-                 otherwise paint above the boxes and swallow every pointer event. -->
+                 otherwise paint above the boxes and swallow every pointer event. Clipped, not hidden:
+                 focus on a box outside the pane would scroll a hidden overflow, and all boxes with it. -->
             <div
               bind:this={overlayEl}
-              class="absolute inset-0 z-10 overflow-hidden"
+              class="absolute inset-0 z-10 overflow-clip"
               role="application"
               aria-label={m.annotation_overlay_label()}
               onpointerdown={handleOverlayPointerDown}

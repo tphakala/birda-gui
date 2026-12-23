@@ -46,14 +46,17 @@
     <div class="space-y-3 p-3 text-xs">
       <div>
         <span class="text-base-content/70 mb-1 block">{m.annotation_field_species()}</span>
-        <SpeciesSearch
-          onselect={(s: EnrichedSpeciesSummary) => {
-            onSpeciesSelect(selected.key, s);
-          }}
-          onclear={noop}
-          search={searchAllLabels}
-          placeholder={m.annotation_searchSpecies()}
-        />
+        <!-- Keyed, so the field does not keep the text of the box selected before. -->
+        {#key selected.key}
+          <SpeciesSearch
+            onselect={(s: EnrichedSpeciesSummary) => {
+              onSpeciesSelect(selected.key, s);
+            }}
+            onclear={noop}
+            search={searchAllLabels}
+            placeholder={m.annotation_searchSpecies()}
+          />
+        {/key}
         <div class="text-base-content/70 mt-1">
           {selected.common_name || selected.scientific_name || m.annotation_unnamed()}
         </div>
