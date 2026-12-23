@@ -194,6 +194,8 @@
   });
 
   async function load() {
+    // Independent of birda, whose checks below can take a while
+    void refreshCudaStatus();
     try {
       const loaded = await getSettings();
       settings = { ...settings, ...loaded };
@@ -212,8 +214,6 @@
       await runHealthCheck();
       const detailsError = await loadBirdaDetails();
       if (detailsError) error = detailsError;
-      // CUDA status is independent of birda CLI availability
-      await refreshCudaStatus();
     } catch (e) {
       error = (e as Error).message;
     }

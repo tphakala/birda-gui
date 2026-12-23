@@ -302,17 +302,16 @@ export async function downloadCudaLibs(
       diskUsageBytes,
     };
   } catch (err) {
-    if (archivePath) {
-      cleanupArchive(archivePath);
-    }
     // If extraction started but failed, wipe the entire directory to prevent
     // corrupted partial extraction from persisting
     if (extractionStarted) {
       try {
-        fs.rmSync(getCudaLibsDir(), { recursive: true, force: true });
+        removeLeftovers(getCudaLibsDir());
       } catch {
-        // Best effort cleanup
+        // The next start tries again
       }
+    } else if (archivePath) {
+      cleanupArchive(archivePath);
     }
     throw downloadError(err, signal.aborted);
   } finally {
@@ -350,6 +349,20 @@ export function removeCudaLibs(): void {
 const ARCHIVE_RE = /^birda-cuda-libs-.+\.(zip|tar\.gz)$/;
 
 /**
+ * Removes the folder of an unfinished download, the archive last. If something else in it cannot be removed, the
+ * archive stays as well, and removeUnfinishedDownload recognizes the folder by it at the next start. The retries are
+ * for a file that is still open on Windows, and for a tar that outlived a crash and still adds files.
+ */
+function removeLeftovers(dir: string): void {
+  const options = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 };
+  // eslint-disable-next-line security/detect-non-literal-fs-filename
+  for (const name of fs.readdirSync(dir)) {
+    if (!ARCHIVE_RE.test(name)) fs.rmSync(path.join(dir, name), options);
+  }
+  fs.rmSync(dir, options);
+}
+
+/**
  * Removes what a download that never finished left behind: its archive, alone or with a part of the libraries. No
  * screen shows such a folder. Call it at start, before a download can begin. Installed libraries have a version file,
  * also those of an older release, and a folder without an archive was not left by a download: both are kept.
@@ -360,7 +373,7 @@ export function removeUnfinishedDownload(): void {
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     const names = fs.readdirSync(dir);
     if (names.includes(CUDA_VERSION_FILE) || !names.some((name) => ARCHIVE_RE.test(name))) return;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeLeftovers(dir);
     console.log('[cuda] Removed an unfinished download');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {

@@ -194,6 +194,11 @@ describe('with a download server', () => {
     { left: 'the archive of a download', files: ['birda-cuda-libs-linux-x64-v1.8.1.tar.gz'], kept: false },
     { left: 'half an extraction', files: ['birda-cuda-libs-windows-x64-v1.8.1.zip', 'cudart64_12.dll'], kept: false },
     { left: 'libraries of an older release', files: ['.cuda-version', 'libcublas.so'], kept: true },
+    {
+      left: 'installed libraries next to their archive',
+      files: ['.cuda-version', 'birda-cuda-libs-windows-x64-v1.8.1.zip'],
+      kept: true,
+    },
     { left: 'libraries put there by hand', files: ['libcublas.so'], kept: true },
   ])('at start, a folder with $left is kept: $kept', ({ files, kept }) => {
     const dir = getCudaLibsDir();
@@ -207,6 +212,37 @@ describe('with a download server', () => {
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     expect(fs.existsSync(dir)).toBe(kept);
   });
+
+  // Root may remove anything, and Windows has no such modes.
+  it.skipIf(hostPlatform === 'win32' || process.getuid?.() === 0)(
+    'keeps the archive while something next to it cannot be removed, so the next start tries again',
+    () => {
+      const dir = getCudaLibsDir();
+      const archive = path.join(dir, 'birda-cuda-libs-linux-x64-v1.8.1.tar.gz');
+      const locked = path.join(dir, 'locked');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      fs.rmSync(dir, { recursive: true, force: true });
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      fs.mkdirSync(locked, { recursive: true });
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      for (const file of [archive, path.join(locked, 'libcublas.so')]) fs.writeFileSync(file, '');
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      fs.chmodSync(locked, 0o500);
+      try {
+        removeUnfinishedDownload();
+        // eslint-disable-next-line security/detect-non-literal-fs-filename
+        expect(fs.existsSync(archive)).toBe(true);
+        expect(warn).toHaveBeenCalledOnce();
+      } finally {
+        // eslint-disable-next-line security/detect-non-literal-fs-filename
+        fs.chmodSync(locked, 0o700);
+        warn.mockRestore();
+      }
+      removeUnfinishedDownload();
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      expect(fs.existsSync(dir)).toBe(false);
+    },
+  );
 
   it('has nothing to cancel when no download is running', () => {
     expect(cancelDownload()).toBe(false);

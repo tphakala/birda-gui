@@ -5,12 +5,11 @@ const BIRDA_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 
 /**
  * Runs birda (with NO_COLOR set, see birdaChildEnv) with the given arguments and resolves with its stdout. It rejects
- * with birda's stderr, or Node's error when there is none, when birda fails or
- * signal ends it; with a timeout message when birda does not finish within
- * timeoutMs and is killed, or is stopped because the app quits; and with an
- * output-limit message when birda prints more than the buffer holds and is
- * killed. errorPrefix is put in front of all three. A birda that cannot be
- * found rejects without it.
+ * with birda's stderr, or the error when there is none, when birda fails, signal
+ * ends it or the app quits; with a timeout message when birda does not finish within
+ * timeoutMs and is killed; and with an output-limit message when birda prints
+ * more than the buffer holds and is killed. errorPrefix is put in front of all
+ * three. A birda that cannot be found rejects without it.
  */
 export async function execBirda(
   args: string[],

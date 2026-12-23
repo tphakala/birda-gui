@@ -75,7 +75,9 @@ describe.skipIf(!posix)('execBirda', () => {
   it('is stopped by killAll, so birda does not outlive the app', async () => {
     const started = path.join(dir, 'quit-started');
     setBirdaPath(fakeBirda('quit', `: > "${started}"; exec sleep 4`));
-    const stopped = expect(execBirda(['models', 'list'])).rejects.toThrow();
+    const stopped = expect(execBirda(['models', 'list'], { errorPrefix: 'Failed: ' })).rejects.toThrow(
+      'Failed: stopped because the app quits',
+    );
     await vi.waitFor(
       () => {
         expect(fs.existsSync(started)).toBe(true);

@@ -56,7 +56,7 @@ describe('detectGpuCapabilities', () => {
       await expect(detectGpuCapabilities(fake.path)).resolves.toMatchObject({ availableProviders: ['CPU', 'CUDA'] });
       const { file, options } = h.calls[1];
       expect(file).toBe(fake.path);
-      expect(options.timeout).toBe(10_000);
+      expect(options).toMatchObject({ timeout: 10_000, killSignal: 'SIGKILL' });
       expect(options.env?.NO_COLOR).toBe('1');
       expect(options.env?.ORT_DYLIB_PATH).toBe(ortLibrary);
     } finally {

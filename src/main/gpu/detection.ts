@@ -22,6 +22,8 @@ async function checkNvidiaSmi(): Promise<boolean> {
 async function getBirdaProviders(birdaPath: string): Promise<string[]> {
   const stdout = await run(birdaPath, ['providers', '--output-mode', 'json'], {
     timeout: 10_000,
+    // Settings waits for this, and execFile waits for the child to end.
+    killSignal: 'SIGKILL',
     env: birdaChildEnv(birdaPath),
   });
   try {

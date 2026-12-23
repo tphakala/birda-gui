@@ -31,8 +31,13 @@ export const CANCEL_KILL_TIMEOUT_MS = 10_000;
 
 /** The child processes that run now, for killAll. */
 const activeProcesses = new Set<ChildProcess>();
+/** The ones killAll has sent a signal. */
+const stoppedAtQuit = new WeakSet<ChildProcess>();
 
-/** execFile for a command the app waits for. The child is registered, so killAll stops it at quit. */
+/**
+ * execFile for a command the app waits for. The child is registered, so killAll stops it at quit; the callback then
+ * gets an error that says so, since Node's own looks like a timeout.
+ */
 export function execTracked(
   file: string,
   args: string[],
@@ -41,7 +46,7 @@ export function execTracked(
 ): void {
   const child = execFile(file, args, options, (err, stdout, stderr) => {
     activeProcesses.delete(child);
-    callback(err, stdout, stderr);
+    callback(err && stoppedAtQuit.has(child) ? new Error('stopped because the app quits') : err, stdout, stderr);
   });
   activeProcesses.add(child);
 }
@@ -101,14 +106,15 @@ export function superviseChild(proc: ChildProcess, onEscalate?: () => void): Sup
 }
 
 /**
- * Stops the child processes that still run, so none outlives the app. One that
- * was already sent a signal gets SIGKILL, since shutdown cannot wait for it. A
- * quit calls this twice (before-quit and will-quit in index.ts), so a child
- * that ignores SIGTERM is killed the second time.
+ * Stops the child processes that still run, when the app ends. One that was
+ * already sent a signal gets SIGKILL, since shutdown cannot wait for it. A quit
+ * calls this twice (before-quit and will-quit in index.ts), so a child that
+ * ignores SIGTERM is killed the second time.
  */
 export function killAll(): void {
   for (const proc of activeProcesses) {
     if (!hasExited(proc)) {
+      stoppedAtQuit.add(proc);
       proc.kill(proc.killed ? 'SIGKILL' : 'SIGTERM');
     }
   }
