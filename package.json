@@ -142,7 +142,7 @@
     "@eslint/compat": "^2.1.1",
     "@eslint/js": "^10.0.1",
     "@inlang/paraglide-js": "^3.5.1",
-    "@lucide/svelte": "^1.95.0",
+    "@lucide/svelte": "^1.96.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tsconfig/svelte": "^5.0.9",
