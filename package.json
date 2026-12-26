@@ -133,7 +133,7 @@
     "async-mutex": "^0.5.0",
     "better-sqlite3": "^13.2.0",
     "daisyui": "^5.8.3",
-    "music-metadata": "^13.6.4",
+    "music-metadata": "^13.6.5",
     "suncalc": "^2.1.4",
     "wavesurfer.js": "^8.1.5",
     "zod": "^4.6.7"
